@@ -67,7 +67,8 @@ Live site: https://app.shareportfoliomanager.com. You can use it there, or run y
 
 - Broker CSV exports: CommSec, CMC, SelfWealth, Stake, Pearler, Superhero, Interactive Brokers, and any CSV with a
   header row. An example file is in `samples/`.
-- Bank statements (QIF, OFX or CSV) with allocation rules, then bank reconciliation. Bank allocation and journals
+- Bank statements (QIF, OFX or CSV), or a daily bank feed through Redbark (open banking, with your own Redbark
+  subscription), with allocation rules, then bank reconciliation. Bank allocation and journals
   have phone layouts.
 - A one-off Navexa import (from its CSV files) and an ongoing Navexa sync (with your Navexa API key), crypto included.
 - Crypto exchange exports: Coinbase, Swyftx, CoinSpot, Independent Reserve, and any CSV with a header row. Buys, sells,
@@ -253,7 +254,8 @@ then publish and copy the site again as in [SETUP.md](SETUP.md#updating-to-a-new
   been checked against every registry's layout. PDF statements aren't read.
 - **No lodgment.** Returns are prepared for keying into tax software or copying onto the paper form; the site doesn't
   lodge with the ATO. The employer's ESS annual report is given as figures and a CSV, not the ATO's own file. There is
-  no payroll and no live bank feed (bank statements are imported as files).
+  no payroll. Live bank feeds need your own Redbark subscription (from A$16 a month, paid to Redbark); without it,
+  bank statements are imported as files.
 - **Sending to Xero and MYOB** needs the site's host to register an app with each of them first. The MYOB API
   address is a setting because it hasn't been tested against a live MYOB file yet.
 - **Tax planning** for trusts and SMSFs is an estimate: family Medicare thresholds, the trust's own losses and the

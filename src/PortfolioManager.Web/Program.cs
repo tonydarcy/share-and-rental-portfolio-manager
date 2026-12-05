@@ -106,6 +106,14 @@ builder.Services.AddScoped<LedgerReportService>();
 builder.Services.AddScoped<RealisedGainService>();
 builder.Services.AddScoped<DoubleEntryConversionService>();
 builder.Services.AddScoped<BankImportService>();
+builder.Services.AddHttpClient<PortfolioManager.Core.BankFeeds.RedbarkApiClient>(client =>
+{
+    client.BaseAddress = new Uri(builder.Configuration["Redbark:BaseUrl"] ?? PortfolioManager.Core.BankFeeds.RedbarkApiClient.DefaultBaseAddress.ToString());
+    client.Timeout = TimeSpan.FromSeconds(100);
+});
+builder.Services.AddSingleton<PortfolioManager.Core.BankFeeds.IBankFeedKeyProtector, BankFeedKeyProtector>();
+builder.Services.AddScoped<PortfolioManager.Core.BankFeeds.BankFeedService>();
+builder.Services.AddHostedService<BankFeedScheduler>();
 builder.Services.AddScoped<RevaluationService>();
 builder.Services.AddScoped<BankReconciliationService>();
 builder.Services.AddScoped<LockedPeriodService>();

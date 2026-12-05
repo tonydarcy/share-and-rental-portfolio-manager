@@ -147,6 +147,7 @@ public static class MainMenu
                     new("Navexa sync (API)", "/Import/NavexaSync"),
                     new("Navexa files (CSV)", "/Import/Navexa"),
                     new("Bank statement", "/Accounting/BankImport"),
+                    new("Bank feeds (Redbark)", "/Accounting/BankFeeds") { Keywords = "open banking cdr" },
                     new("Share prices (CSV)", "/Import/Prices") { AdminOnly = true },
                     new("Dividend details (CSV)", "/Import/DividendDetails") { AdminOnly = true },
                 ]),
@@ -228,6 +229,7 @@ public static class MainMenu
                 ]),
                 new("Bank", [
                     new("Import bank statement", "/Accounting/BankImport"),
+                    new("Bank feeds", "/Accounting/BankFeeds") { Keywords = "open banking cdr redbark" },
                     new("Import history", "/Accounting/ImportHistory"),
                     new("Unallocated transactions", "/Accounting/Unallocated") { Keywords = "code coding" },
                     new("Allocation rules", "/Accounting/Rules"),

@@ -259,28 +259,13 @@ or checked by someone who works with that country's tax.
   employee's statement and gives the figures as a CSV, but not the ATO's own ESS annual report file. That file needs
   each employee's TFN, date of birth and address, which the site deliberately doesn't keep, and lodging it
   electronically has the same digital service provider requirements as SBR above.
-- **Bank feeds** (deferred, like payroll: not until a hosted version has paying customers). In Australia a legal
-  feed means the Consumer Data Right (CDR). Screen-scraping (handing a provider the bank login) is still legal but
-  against most banks' terms and is being phased out, so it isn't worth building on. Three ways in, cheapest last:
-  - *Become an accredited data recipient ourselves.* Apply to the ACCC with an independent ASAE 3150 security
-    assurance report (repeated every two years, with yearly attestations), insurance, AFCA membership, a CDR policy,
-    a consent and dashboard flow that meets the Consumer Data Standards, and conformance testing against the CDR
-    register. Industry estimates put the first year in the low hundreds of thousands of dollars plus ongoing audit
-    and compliance staff time. Not viable for a self-funded project.
-  - *Be a CDR representative of an accredited provider* (Basiq, Fiskil, Adatree, Frollo and similar; Yodlee for
-    overseas banks). No accreditation of our own, but we sign their contract, meet their security checks, publish
-    a CDR policy, and they are liable for us, so they vet us first. Pricing is quoted, not published: expect a
-    monthly platform minimum plus a fee per connected account. The build is about 4 to 6 weeks: their consent
-    screen, a webhook or nightly pull into the existing bank import (same matching and allocation rules), and a
-    page to see and revoke connections. Ongoing: yearly compliance checks, consents expire after 12 months and
-    must be renewed, and handling outages. Each self-hosted copy would need its own contract, so this is a
-    hosted-only feature.
-  - *Trusted adviser route.* A client can tell an accredited app to send their CDR data to their registered tax
-    agent or accountant. Useful for a practice, but it still needs an accredited app on the client's side.
-  - *What we have instead:* QIF/OFX/CSV bank import with allocation rules and reconciliation already covers this.
-    Cheap upgrades that close most of the gap: save each bank's CSV layout, an "email your statement in" address,
-    and PDF statement reading. Revisit feeds when a hosted version has enough paying users to cover the provider's
-    monthly minimum.
+- **Bank feeds without the user's own Redbark plan.** Bank > Bank feeds now works with each user's own Redbark
+  subscription and API key (Redbark gets the data under the Consumer Data Right through Fiskil). Still to do, when a
+  hosted version has paying customers: feeds the site pays for, so users don't sign up with Redbark themselves. That
+  means being a CDR representative of an accredited provider (Basiq, Fiskil, Adatree, Frollo and similar): their
+  contract and security checks, a CDR policy, a monthly minimum plus a fee per account, about 4 to 6 weeks of work,
+  and hosted-only. Smaller follow-ups: Redbark webhooks instead of the daily pull, foreign-currency card lines, and
+  a "renew your bank consent" reminder. First ask Redbark whether a hosted site may hold its users' keys.
 - **Other countries.** Region settings already allow another financial year and currency; each country's tax rules
   (like the CGT discount and franking here) are a plug-in someone from that country could write. See "Using it
   outside Australia" above for what is missing in the UK, the US, Canada and India.

@@ -217,7 +217,9 @@ over a SQL Server database whose stored procedures post the double-entry journal
   and `Site:BaseUrl` are set. Someone with view access can have alerts too; they stop if their access is removed.
 - **Accounting** menu: the chart of accounts (add, edit, deactivate and delete the portfolio's own accounts; system
   accounts are read only), manual journal entry and the journal history (only manual journals can be edited or
-  deleted), QIF/OFX bank statement import with a preview and import history, allocating imported lines to an
+  deleted), QIF/OFX bank statement import with a preview and import history, bank feeds through Redbark
+  (Bank > Bank feeds: the user's own Redbark API key, each Redbark account linked to a ledger bank account, new
+  posted transactions pulled daily or with Get new transactions into the same import, allocation rules run after), allocating imported lines to an
   account, a payout or a trade, and the trial balance, profit & loss, balance sheet and cash movement reports.
   On the profit & loss and balance sheet a sub-account (an account with a parent, e.g. each loan under Property Loans)
   shows indented under its parent, whose line is the total of them all.
@@ -710,6 +712,10 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
 - `2026-11-11-push-devices.sql`: phone alerts for the coming app. Adds `tblPushDevices` (the phones each login has
   signed the app in on). Needed by the API tools `register_push_device`, `list_push_devices` and
   `unregister_push_device`; until it is run they fail and email alerts carry on as before.
+- `2026-12-05-bank-feeds.sql`: Bank > Bank feeds. Adds `tblBankFeedConnection` (each portfolio's own Redbark API key,
+  encrypted, and its settings), `tblBankFeedAccount` (which ledger bank account each Redbark account feeds) and
+  `tblBankFeedTransaction` (Redbark transaction ids already imported, so none comes in twice). Lines are posted by
+  `uspAddBankImportJournal`, as for a statement file. Until it is run the Bank feeds page says the update is needed.
 
 ## API and MCP server
 
