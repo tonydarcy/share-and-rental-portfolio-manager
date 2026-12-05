@@ -1,0 +1,140 @@
+@page
+@model PortfolioManager.Web.Pages.Accounting.BankFeedsModel
+@{
+    ViewData["Title"] = "Bank feeds";
+    var c = Model.Connection;
+}
+
+<div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom">
+    <h1 class="h2 mb-0">Bank feeds</h1>
+    <a asp-page="/Accounting/BankImport" class="small">Import a statement file instead</a>
+</div>
+
+@if (Model.Portfolio is null)
+{
+    <div class="alert alert-info">You don't have access to any portfolios yet.</div>
+    return;
+}
+@if (!Model.Ready)
+{
+    <div class="alert alert-warning">Bank feeds aren't set up on this site yet. The site's administrator needs to run the database update <code>2026-12-05-bank-feeds.sql</code>.</div>
+    return;
+}
+
+@if (!string.IsNullOrEmpty(Model.Done))
+{
+    <div class="alert alert-success"><i class="bi bi-check-circle"></i> @Model.Done</div>
+}
+@if (!string.IsNullOrEmpty(Model.Problems))
+{
+    <div class="alert alert-danger"><i class="bi bi-exclamation-triangle"></i> @Model.Problems</div>
+}
+@if (!ViewData.ModelState.IsValid)
+{
+    <div asp-validation-summary="All" class="alert alert-danger mb-3"></div>
+}
+
+@if (c is null)
+{
+    <div class="card shadow-sm mb-3">
+        <div class="card-body">
+            <p>
+                Bring in your bank transactions automatically each day, instead of downloading statement files.
+                This uses <a href="https://redbark.com" target="_blank" rel="noopener">Redbark</a>, a separate service that
+                connects to Australian banks through open banking (the Consumer Data Right). You sign up with Redbark
+                yourself and pay them directly; this site never sees your bank login.
+            </p>
+            <ol class="small">
+                <li>Sign up at Redbark on a plan that includes the API (Developer or higher).</li>
+                <li>In Redbark, connect your bank and agree to share your accounts.</li>
+                <li>In Redbark, make an API key and paste it below.</li>
+            </ol>
+            <form method="post" asp-page-handler="Connect" class="row g-2 align-items-end">
+                <div class="col-md-6">
+                    <label asp-for="ApiKey" class="form-label">Redbark API key</label>
+                    <input asp-for="ApiKey" type="password" autocomplete="off" class="form-control" placeholder="rbk_live_..." />
+                    <div class="form-text">Saved encrypted. Only read access is needed.</div>
+                </div>
+                <div class="col-auto"><button class="btn btn-primary mb-4">Connect</button></div>
+            </form>
+        </div>
+    </div>
+    return;
+}
+
+<div class="card shadow-sm mb-3">
+    <div class="card-body d-flex flex-wrap gap-3 align-items-center">
+        <div class="me-auto">
+            Connected to Redbark with key <code>@c.KeyHint</code>.
+            @if (c.LastChecked is { } last)
+            {
+                <div class="small text-muted">Last run @last.ToLocalTime().ToString("g"): @c.LastResult</div>
+            }
+        </div>
+        <form method="post" asp-page-handler="Sync"><button class="btn btn-primary"><i class="bi bi-arrow-repeat"></i> Get new transactions</button></form>
+        <form method="post" asp-page-handler="Refresh"><button class="btn btn-outline-secondary">Check Redbark for accounts</button></form>
+    </div>
+</div>
+
+<form method="post" asp-page-handler="Save">
+    <div class="card shadow-sm mb-3">
+        <div class="card-body">
+            <h2 class="h5">Accounts</h2>
+            @if (Model.Accounts.Count == 0)
+            {
+                <p class="text-muted">Redbark has no bank accounts for this key yet. Connect your bank in Redbark, then press Check Redbark for accounts.</p>
+            }
+            else
+            {
+                <p class="small text-muted">
+                    Pick the bank account in your ledger that each Redbark account feeds. Transactions from the start date on come
+                    in as if you had imported a statement, ready to allocate. Leave the start date blank to begin the day after
+                    the last line already imported into that account (or 90 days back if there is none).
+                </p>
+                <div class="table-responsive">
+                    <table class="table align-middle">
+                        <thead><tr><th>In Redbark</th><th>Feeds this bank account</th><th>Start from</th><th>Newest imported</th></tr></thead>
+                        <tbody>
+                        @for (var i = 0; i < Model.Accounts.Count; i++)
+                        {
+                            var a = Model.Accounts[i];
+                            <tr>
+                                <td>@a.Name <input type="hidden" name="Links[@i].ExternalId" value="@a.ExternalId" /></td>
+                                <td>
+                                    <select name="Links[@i].AccountId" class="form-select form-select-sm">
+                                        <option value="">Don't import</option>
+                                        @foreach (var b in Model.BankAccounts)
+                                        {
+                                            <option value="@b.AccountId" selected="@(b.AccountId == a.AccountId)">@b.DisplayName</option>
+                                        }
+                                    </select>
+                                </td>
+                                <td><input type="date" name="Links[@i].ImportFrom" value="@a.ImportFrom?.ToString("yyyy-MM-dd")" class="form-control form-control-sm" /></td>
+                                <td>@(a.LastTransaction?.ToString("d") ?? "")</td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <div class="form-check">
+                <input asp-for="Daily" class="form-check-input" />
+                <label asp-for="Daily" class="form-check-label">Get new transactions every day</label>
+            </div>
+            <div class="form-check mb-3">
+                <input asp-for="ApplyRules" class="form-check-input" />
+                <label asp-for="ApplyRules" class="form-check-label">Allocate new transactions that match an <a asp-page="/Accounting/Rules">allocation rule</a></label>
+            </div>
+            <button class="btn btn-primary">Save</button>
+        </div>
+    </div>
+</form>
+
+<p class="small text-muted">
+    Pending transactions wait until the bank posts them. Foreign-currency transactions are left out, to be entered by hand.
+    Deleting an import on <a asp-page="/Accounting/ImportHistory">Import history</a> lets its transactions come in again on the next run.
+    Bank consents last 12 months; Redbark asks you to renew them.
+</p>
+<form method="post" asp-page-handler="Disconnect" class="mb-4">
+    <button class="btn btn-sm btn-outline-danger">Disconnect and delete the saved key</button>
+</form>

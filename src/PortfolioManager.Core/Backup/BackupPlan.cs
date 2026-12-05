@@ -272,6 +272,8 @@ public static class BackupPlan
         Owned("tblPrefillItems", "iItemID"),
         Owned("tblNavexaMapping", owner: "iUserId") with { Ids = Ids(("iAccountID", Accounts)) },
         Owned("tblNavexaSyncItem", owner: "iUserId"),
+        Owned("tblBankFeedAccount", owner: "iUserId") with { Ids = Ids(("iAccountID", Accounts)) },
+        Owned("tblBankFeedTransaction", owner: "iUserId"),
         Owned("tblAttachments", "iAttachmentID") with { Sources = [new SourceColumn("iTargetID", "strKind", AttachmentTargets)] },
 
         Owned("tblLockedPeriod") with { Last = true },
@@ -304,6 +306,7 @@ public static class BackupPlan
         ["tblAccountingConnections"] = "Xero and MYOB sign-ins (secrets)",
         ["tblAccountingSends"] = "history of sends to Xero and MYOB",
         ["tblNavexaConnection"] = "a saved Navexa key (a secret)",
+        ["tblBankFeedConnection"] = "a saved Redbark key (a secret)",
         ["tblAnnouncedDividends"] = "site-wide feed",
         ["tblAnnouncedSplits"] = "site-wide feed",
         ["tblMarketIndexHistory"] = "site-wide prices",

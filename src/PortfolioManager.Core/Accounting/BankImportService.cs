@@ -71,7 +71,15 @@ public sealed class BankImportService(IDbConnectionFactory db, ChartOfAccountsSe
     /// Posts every transaction with uspAddBankImportJournal under one new batch id, in one
     /// transaction: either the whole statement is imported or none of it.
     /// </summary>
-    public async Task<ImportResult> ImportAsync(int portfolioId, int bankAccountId, IReadOnlyList<BankTransaction> transactions)
+    public async Task<ImportResult> ImportAsync(int portfolioId, int bankAccountId, IReadOnlyList<BankTransaction> transactions) =>
+        await ImportAsync(portfolioId, bankAccountId, transactions, null);
+
+    /// <summary>
+    /// As above; <paramref name="alsoInTransaction"/> runs inside the same database transaction with the new batch id
+    /// (bank feeds use it to remember which transactions were imported, so a failure can't leave them half recorded).
+    /// </summary>
+    public async Task<ImportResult> ImportAsync(int portfolioId, int bankAccountId, IReadOnlyList<BankTransaction> transactions,
+        Func<DbConnection, DbTransaction, string, Task>? alsoInTransaction)
     {
         if ((await accounts.GetImportAccountsAsync(portfolioId)).All(a => a.AccountId != bankAccountId))
             throw new InvalidOperationException("The bank account isn't one this portfolio can import into.");
@@ -94,6 +102,8 @@ public sealed class BankImportService(IDbConnectionFactory db, ChartOfAccountsSe
                 strBatchID = batchId,
             }, tx, commandType: CommandType.StoredProcedure);
         }
+        if (alsoInTransaction is not null)
+            await alsoInTransaction(con, tx, batchId);
         await tx.CommitAsync();
         return new ImportResult(transactions.Count, batchId);
     }

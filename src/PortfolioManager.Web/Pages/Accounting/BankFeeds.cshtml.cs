@@ -1,0 +1,165 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using PortfolioManager.Core.Accounting;
+using PortfolioManager.Core.BankFeeds;
+using PortfolioManager.Core.Portfolios;
+using PortfolioManager.Web.Services;
+
+namespace PortfolioManager.Web.Pages.Accounting;
+
+public class BankFeedsModel(CurrentPortfolio current, BankFeedService feeds, ChartOfAccountsService chart, ILogger<BankFeedsModel> logger) : PageModel
+{
+    public PortfolioSummary? Portfolio { get; private set; }
+    public BankFeedConnection? Connection { get; private set; }
+    public IReadOnlyList<BankFeedAccount> Accounts { get; private set; } = [];
+    public IReadOnlyList<AccountChoice> BankAccounts { get; private set; } = [];
+
+    /// <summary>False when the database migration hasn't been run yet.</summary>
+    public bool Ready { get; private set; } = true;
+
+    [BindProperty]
+    public string? ApiKey { get; set; }
+
+    [BindProperty]
+    public List<LinkRow> Links { get; set; } = [];
+
+    [BindProperty]
+    public bool Daily { get; set; }
+
+    [BindProperty]
+    public bool ApplyRules { get; set; }
+
+    [TempData]
+    public string? Done { get; set; }
+
+    [TempData]
+    public string? Problems { get; set; }
+
+    public sealed class LinkRow
+    {
+        public string ExternalId { get; set; } = "";
+        public int? AccountId { get; set; }
+        public DateOnly? ImportFrom { get; set; }
+    }
+
+    public async Task OnGetAsync() => await LoadAsync();
+
+    public async Task<IActionResult> OnPostConnectAsync()
+    {
+        if (!await LoadAsync())
+            return Forbid();
+        if (string.IsNullOrWhiteSpace(ApiKey))
+        {
+            ModelState.AddModelError(nameof(ApiKey), "Paste your Redbark API key.");
+            return Page();
+        }
+        return await RunAsync(async () =>
+        {
+            var found = await feeds.ConnectAsync(Portfolio!.PortfolioId, ApiKey, HttpContext.RequestAborted);
+            return found.Count == 0
+                ? "Key saved, but Redbark has no bank accounts for it yet. Connect your bank in Redbark, then press Check Redbark for accounts."
+                : $"Key saved. Redbark has {found.Count} bank account{(found.Count == 1 ? "" : "s")}. Pick the bank account each one feeds below.";
+        });
+    }
+
+    public async Task<IActionResult> OnPostRefreshAsync()
+    {
+        if (!await LoadAsync())
+            return Forbid();
+        return await RunAsync(async () =>
+        {
+            var found = await feeds.RefreshAccountsAsync(Portfolio!.PortfolioId, HttpContext.RequestAborted);
+            return $"Redbark has {found.Count} bank account{(found.Count == 1 ? "" : "s")}.";
+        });
+    }
+
+    public async Task<IActionResult> OnPostSaveAsync()
+    {
+        if (!await LoadAsync())
+            return Forbid();
+        var error = await feeds.SaveLinksAsync(Portfolio!.PortfolioId,
+            Links.Select(l => new BankFeedLink(l.ExternalId, l.AccountId, l.ImportFrom)).ToList());
+        if (error is not null)
+        {
+            ModelState.AddModelError(string.Empty, error);
+            return Page();
+        }
+        await feeds.SaveSettingsAsync(Portfolio.PortfolioId, Daily, ApplyRules);
+        Done = "Saved.";
+        return RedirectToPage();
+    }
+
+    public async Task<IActionResult> OnPostSyncAsync()
+    {
+        if (!await LoadAsync())
+            return Forbid();
+        return await RunAsync(async () => (await feeds.SyncAsync(Portfolio!.PortfolioId, HttpContext.RequestAborted)).Summary);
+    }
+
+    public async Task<IActionResult> OnPostDisconnectAsync()
+    {
+        if (!await LoadAsync())
+            return Forbid();
+        await feeds.DisconnectAsync(Portfolio!.PortfolioId);
+        Done = "Disconnected. The saved Redbark key was deleted from this site. Transactions already imported stay.";
+        return RedirectToPage();
+    }
+
+    private async Task<IActionResult> RunAsync(Func<Task<string>> work)
+    {
+        try
+        {
+            Done = await work();
+        }
+        catch (RedbarkApiException ex)
+        {
+            Problems = ex.Message;
+            await TryRecordAsync(ex.Message);
+        }
+        catch (HttpRequestException ex)
+        {
+            logger.LogWarning(ex, "Couldn't reach Redbark for portfolio {PortfolioId}", Portfolio!.PortfolioId);
+            Problems = "Couldn't reach Redbark. Try again in a few minutes.";
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Bank feed failed for portfolio {PortfolioId}", Portfolio!.PortfolioId);
+            Problems = "Something went wrong and nothing more was imported. Try again, or import a statement file instead.";
+        }
+        return RedirectToPage();
+    }
+
+    private async Task TryRecordAsync(string message)
+    {
+        try
+        {
+            if (Connection is not null)
+                await feeds.RecordFailureAsync(Portfolio!.PortfolioId, message);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Couldn't record the bank feed failure");
+        }
+    }
+
+    private async Task<bool> LoadAsync()
+    {
+        Portfolio = await current.GetSelectedAsync();
+        if (Portfolio is null)
+            return false;
+        BankAccounts = await chart.GetImportAccountsAsync(Portfolio.PortfolioId);
+        try
+        {
+            Connection = await feeds.GetConnectionAsync(Portfolio.PortfolioId);
+            Accounts = await feeds.GetAccountsAsync(Portfolio.PortfolioId);
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 208)
+        {
+            // Invalid object name: the 2026-12-05-bank-feeds.sql migration hasn't been run
+            Ready = false;
+        }
+        Daily = Connection?.Daily ?? true;
+        ApplyRules = Connection?.ApplyRules ?? true;
+        return true;
+    }
+}
