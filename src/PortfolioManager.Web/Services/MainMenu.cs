@@ -206,6 +206,7 @@ public static class MainMenu
                 ]),
                 new("Gains and income", [
                     new("Realised capital gains", "/Reports/CapitalGains") { Keywords = "CGT" },
+                    new("CGT 2027 & opening losses", "/Reports/Cgt2027") { Keywords = "CGT CPI 2027 indexation transitional loss" },
                     new("Unrealised capital gains", "/Reports/UnrealisedGains") { Keywords = "CGT" },
                     new("What-if sale", "/Reports/WhatIf"),
                     new("Tax-loss selling", "/Reports/TaxLoss"),

@@ -62,6 +62,7 @@ builder.Services.AddScoped<TradeService>();
 builder.Services.AddScoped<CryptoService>();
 builder.Services.AddScoped<CashService>();
 builder.Services.AddScoped<CapitalGainsService>();
+builder.Services.AddScoped<Cgt2027SettingsService>();
 builder.Services.AddScoped<CgtDiscountService>();
 builder.Services.AddScoped<ParcelChoiceService>();
 builder.Services.AddScoped<WhatIfService>();

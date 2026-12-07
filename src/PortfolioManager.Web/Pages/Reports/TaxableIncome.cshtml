@@ -12,7 +12,20 @@
             <div class="text-muted">@Model.Portfolio.Name &middot; @Model.Period.Description</div>
         }
     </div>
-    <button type="button" class="btn btn-sm btn-outline-secondary no-print" onclick="window.print()"><i class="bi bi-printer"></i> Print / PDF</button>
+    <div class="d-flex gap-2 no-print">
+        @if (Model.Portfolio is not null)
+        {
+            <a class="btn btn-sm btn-outline-secondary"
+               asp-page="/Reports/TaxableIncome"
+               asp-page-handler="Csv"
+               asp-route-fy="@Model.Period.FinancialYear"
+               asp-route-from="@(Model.Period.FinancialYear is null ? Model.Period.From.ToString("yyyy-MM-dd") : null)"
+               asp-route-to="@(Model.Period.FinancialYear is null ? Model.Period.To.ToString("yyyy-MM-dd") : null)">
+                <i class="bi bi-download"></i> Export CSV
+            </a>
+        }
+        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer"></i> Print / PDF</button>
+    </div>
 </div>
 
 @if (Model.Portfolio is null)

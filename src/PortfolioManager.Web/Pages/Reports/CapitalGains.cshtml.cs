@@ -1,3 +1,5 @@
+using System.Text;
+using Microsoft.AspNetCore.Mvc;
 using PortfolioManager.Core.Portfolios;
 using PortfolioManager.Core.Regions;
 using PortfolioManager.Core.Tax;
@@ -39,5 +41,18 @@ public class CapitalGainsModel(CurrentPortfolio current, CgtDiscountService disc
         RepurchaseRule = CountryCgt.RepurchaseRuleName(country);
         if (RepurchaseRule is not null)
             Repurchases = CountryCgt.Repurchases(Return.Events, await discount.LoadTradesAsync(Portfolio.PortfolioId));
+    }
+
+    public async Task<IActionResult> OnGetCsvAsync()
+    {
+        ResolvePeriod();
+        Portfolio = await current.GetSelectedAsync();
+        if (Portfolio is null)
+            return NotFound();
+
+        var ret = await discount.GetReturnAsync(Portfolio.PortfolioId, Portfolio.EntityType, Period);
+        var csv = TaxReportCsv.FormatCapitalGains(ret);
+        var fileName = $"capital-gains-{Portfolio.PortfolioId}-{Period.From:yyyyMMdd}-{Period.To:yyyyMMdd}.csv";
+        return File(Encoding.UTF8.GetBytes(csv), "text/csv; charset=utf-8", fileName);
     }
 }

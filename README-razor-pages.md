@@ -716,6 +716,12 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
   encrypted, and its settings), `tblBankFeedAccount` (which ledger bank account each Redbark account feeds) and
   `tblBankFeedTransaction` (Redbark transaction ids already imported, so none comes in twice). Lines are posted by
   `uspAddBankImportJournal`, as for a statement file. Until it is run the Bank feeds page says the update is needed.
+- `2026-12-07-cgt-2027-reforms.sql`: Reports > CGT 2027 & opening losses. Adds `tblCgtSettings` (each portfolio's
+  opening net capital loss brought forward and optional starting financial year), `tblTransitionalValuations`
+  (30 June 2027 transitional market valuations per unit, shared or per portfolio) and `tblCpiIndex` (ABS All Groups
+  quarterly CPI seeded from 2015-Q1 to 2026-Q3) to support the Australian 1 July 2027 CGT reforms (CPI cost-base
+  indexation and transitional splits for individuals and trusts). Until it is run the CGT reports use built-in CPI
+  defaults and the CGT 2027 settings page says the update is needed.
 
 ## API and MCP server
 

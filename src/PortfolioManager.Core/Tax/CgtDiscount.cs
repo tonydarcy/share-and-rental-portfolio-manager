@@ -13,6 +13,13 @@ public sealed record CgtDiscountRate(CgtEntityKind Kind, decimal Rate, bool Assu
 
     public bool Applies => Kind != CgtEntityKind.NotApplicable;
 
+    /// <summary>
+    /// True for Australian Individuals and Trusts subject to the 1 July 2027 CGT reforms
+    /// (CPI cost-base indexation replacing the 50% discount on post-1 Jul 2027 growth).
+    /// Super funds (33⅓%) and companies (0%) are unchanged.
+    /// </summary>
+    public bool SubjectTo2027Reform => Applies && Kind is CgtEntityKind.Individual or CgtEntityKind.Trust or CgtEntityKind.Unknown;
+
     public string RateText => Kind == CgtEntityKind.SuperFund ? "33⅓%" : $"{Rate * 100:0.##}%";
 }
 
@@ -32,6 +39,17 @@ public enum CgtEventType
     PropertySale,
 }
 
+/// <summary>Australian CGT calculation regime applied to a parcel disposal.</summary>
+public enum CgtRegime
+{
+    LegacyDiscount,
+    LegacyOther,
+    PreCgtExempt,
+    Post2027Indexed,
+    Post2027Other,
+    TransitionalSplit,
+}
+
 /// <summary>
 /// Shares from one purchase sold in one sale, which is one CGT event, or the part of a return of
 /// capital that one parcel's cost base couldn't absorb (G1). Amounts are in dollars and cents.
@@ -46,7 +64,17 @@ public sealed record CgtEvent(
     decimal Proceeds,
     CgtEventType Type = CgtEventType.Sale,
     int SellTradeId = 0,
-    int BuyTradeId = 0)
+    int BuyTradeId = 0,
+    CgtRegime? Regime = null,
+    decimal? LegacyDiscountGain = null,
+    decimal? LegacyOtherGain = null,
+    decimal? Post2027RealGain = null,
+    decimal? CpiFactor = null,
+    decimal CpiReduction = 0m,
+    decimal? CapitalLoss = null,
+    decimal? TransitionalMvPerUnit = null,
+    bool UsedTimeApportionmentFallback = false,
+    string? Note = null)
 {
     public decimal Gain => Proceeds - CostBase;
 
@@ -60,8 +88,8 @@ public sealed record CgtEvent(
 }
 
 /// <summary>
-/// The capital gains figures for a tax return. Losses go against other gains first, then discount
-/// gains, and the discount is taken off the discount gains that are left.
+/// The capital gains figures for a tax return. Losses go against other gains first, then post-1 Jul 2027
+/// real gains, then legacy discount gains, and the discount is taken off the legacy discount gains that are left.
 /// </summary>
 public sealed record CgtSummary(
     CgtDiscountRate Rate,
@@ -73,14 +101,25 @@ public sealed record CgtSummary(
     decimal LossesAppliedToDiscountGains,
     decimal Discount,
     decimal NetCapitalGain,
-    decimal LossCarriedForward)
+    decimal LossCarriedForward,
+    decimal Post2027IndexedGains = 0m,
+    decimal LossesAppliedToPost2027Gains = 0m,
+    decimal TotalCpiReduction = 0m,
+    decimal NetLegacyCapitalGain = 0m,
+    decimal NetPost2027CapitalGain = 0m,
+    int MissingTransitionalValuations = 0)
 {
-    public decimal GrossGains => DiscountGains + OtherGains;
+    public decimal GrossGains => DiscountGains + OtherGains + Post2027IndexedGains;
 
-    public decimal LossesApplied => LossesAppliedToOtherGains + LossesAppliedToDiscountGains;
+    public decimal LossesApplied => LossesAppliedToOtherGains + LossesAppliedToPost2027Gains + LossesAppliedToDiscountGains;
+
+    public bool Has2027ReformActivity => Post2027IndexedGains > 0 || TotalCpiReduction > 0 || NetPost2027CapitalGain > 0;
 }
 
-/// <summary>The Australian CGT discount: who gets it, when a parcel qualifies, and how losses are applied.</summary>
+/// <summary>
+/// The Australian CGT discount and 1 July 2027 CGT reforms (Treasury Laws Amendment (Tax Reform No. 1) Act 2026):
+/// who gets the discount, when CPI cost-base indexation and 30 June 2027 transitional splits apply, and how losses are applied.
+/// </summary>
 public static class CgtDiscount
 {
     /// <summary>
@@ -116,48 +155,390 @@ public static class CgtDiscount
 
     public static bool Qualifies(DateOnly acquired, DateOnly disposed) => disposed >= EligibleFrom(acquired);
 
+    private static decimal R2(decimal v) => Math.Round(v, 2, MidpointRounding.AwayFromZero);
+
+    /// <summary>
+    /// Evaluates one CGT event under Australian legacy and 1 July 2027 reform rules.
+    /// Returns the event unchanged for non-Australian portfolios.
+    /// </summary>
+    public static CgtEvent Evaluate(
+        CgtEvent raw,
+        CgtDiscountRate rate,
+        decimal? mv2027PerUnit = null,
+        IReadOnlyDictionary<string, decimal>? cpiByQuarter = null)
+    {
+        if (!rate.Applies)
+            return raw;
+
+        var cpi = cpiByQuarter is { Count: > 0 } ? cpiByQuarter : CpiIndex.DefaultSeries;
+        var isPreCgt = raw.Acquired < CpiIndex.PreCgtCutoff && !raw.IsFundGain;
+
+        // Fund distributed capital gains (AMMA statements)
+        if (raw.IsFundGain)
+        {
+            if (raw.Disposed >= CpiIndex.ReformDate && rate.SubjectTo2027Reform)
+            {
+                return raw.Gain < 0
+                    ? raw with { Regime = CgtRegime.Post2027Other, CapitalLoss = -raw.Gain }
+                    : raw with { Regime = CgtRegime.Post2027Other, Post2027RealGain = raw.Gain, Note = "Fund distribution (post-1 Jul 2027)" };
+            }
+            return raw.Gain < 0
+                ? raw with { Regime = raw.DiscountEligible ? CgtRegime.LegacyDiscount : CgtRegime.LegacyOther, CapitalLoss = -raw.Gain }
+                : raw.DiscountEligible
+                    ? raw with { Regime = CgtRegime.LegacyDiscount, LegacyDiscountGain = raw.Gain }
+                    : raw with { Regime = CgtRegime.LegacyOther, LegacyOtherGain = raw.Gain };
+        }
+
+        // Pre-1 July 2027 disposals, or SuperFund / Company (unchanged by 1 July 2027 reform)
+        if (raw.Disposed < CpiIndex.ReformDate || !rate.SubjectTo2027Reform)
+        {
+            if (isPreCgt)
+            {
+                return raw with
+                {
+                    Regime = CgtRegime.PreCgtExempt,
+                    LegacyDiscountGain = 0m,
+                    LegacyOtherGain = 0m,
+                    Post2027RealGain = 0m,
+                    CapitalLoss = 0m,
+                    Note = "Pre-CGT asset (acquired before 20 Sep 1985) — exempt",
+                };
+            }
+            if (raw.Gain < 0)
+            {
+                return raw with
+                {
+                    Regime = raw.DiscountEligible ? CgtRegime.LegacyDiscount : CgtRegime.LegacyOther,
+                    CapitalLoss = -raw.Gain,
+                };
+            }
+            return raw.DiscountEligible
+                ? raw with { Regime = CgtRegime.LegacyDiscount, LegacyDiscountGain = raw.Gain }
+                : raw with { Regime = CgtRegime.LegacyOther, LegacyOtherGain = raw.Gain };
+        }
+
+        // Post-1 July 2027 disposal for Individual / Trust / Unknown
+        if (raw.IsCapitalReturn)
+        {
+            return raw.Gain < 0
+                ? raw with { Regime = CgtRegime.Post2027Other, CapitalLoss = -raw.Gain }
+                : raw with { Regime = CgtRegime.Post2027Other, Post2027RealGain = raw.Gain, Note = "CGT event G1 excess (post-1 Jul 2027)" };
+        }
+
+        // Pure post-1 July 2027 acquisition
+        if (raw.Acquired >= CpiIndex.ReformDate)
+        {
+            if (raw.Gain < 0)
+            {
+                return raw with
+                {
+                    Regime = CgtRegime.Post2027Other,
+                    Post2027RealGain = 0m,
+                    CapitalLoss = -raw.Gain,
+                    CpiFactor = 1m,
+                    CpiReduction = 0m,
+                };
+            }
+            if (raw.Gain == 0 || !raw.DiscountEligible || raw.CostBase <= 0)
+            {
+                return raw with
+                {
+                    Regime = CgtRegime.Post2027Other,
+                    Post2027RealGain = raw.Gain,
+                    CapitalLoss = 0m,
+                    CpiFactor = 1m,
+                    CpiReduction = 0m,
+                    Note = raw.Gain > 0 && !raw.DiscountEligible ? "Held ≤ 12 months (no CPI indexation)" : null,
+                };
+            }
+
+            var baseQ = CpiIndex.QuarterKey(raw.Acquired);
+            var dispQ = CpiIndex.QuarterKey(raw.Disposed);
+            var (factor, cpiNote) = ResolveCpiFactor(baseQ, dispQ, cpi);
+            var indexedCost = R2(raw.CostBase * factor);
+            var realGain = Math.Max(0m, R2(raw.Proceeds - indexedCost));
+            var cpiSaved = Math.Max(0m, R2(raw.Gain - realGain));
+
+            return raw with
+            {
+                Regime = CgtRegime.Post2027Indexed,
+                Post2027RealGain = realGain,
+                CapitalLoss = 0m,
+                CpiFactor = factor,
+                CpiReduction = cpiSaved,
+                Note = cpiNote,
+            };
+        }
+
+        // Transitional asset: acquired < 2027-07-01, disposed >= 2027-07-01
+        var dispQuarter = CpiIndex.QuarterKey(raw.Disposed);
+        var (postFactor, postCpiNote) = raw.DiscountEligible
+            ? ResolveCpiFactor(CpiIndex.TransitionBaseQuarter, dispQuarter, cpi)
+            : (1m, (string?)null);
+
+        if (mv2027PerUnit is > 0 && raw.Units > 0 && !raw.IsPropertySale)
+        {
+            var mvTotal = R2(mv2027PerUnit.Value * raw.Units);
+            var postRaw = R2(raw.Proceeds - mvTotal);
+
+            if (isPreCgt)
+            {
+                // Pre-1 Jul 2027 growth on Pre-CGT asset is exempt; post-1 Jul 2027 growth/loss is taxable
+                if (postRaw < 0)
+                {
+                    return raw with
+                    {
+                        Regime = CgtRegime.TransitionalSplit,
+                        LegacyDiscountGain = 0m,
+                        Post2027RealGain = 0m,
+                        CapitalLoss = -postRaw,
+                        TransitionalMvPerUnit = mv2027PerUnit,
+                        CpiFactor = 1m,
+                        Note = "Pre-CGT asset: pre-1 Jul 2027 exempt; post-1 Jul 2027 loss from 30 Jun 2027 MV",
+                    };
+                }
+                var indexedMv = raw.DiscountEligible ? R2(mvTotal * postFactor) : mvTotal;
+                var postReal = Math.Max(0m, R2(raw.Proceeds - indexedMv));
+                var cpiSaved = Math.Max(0m, R2(postRaw - postReal));
+                return raw with
+                {
+                    Regime = CgtRegime.TransitionalSplit,
+                    LegacyDiscountGain = 0m,
+                    Post2027RealGain = postReal,
+                    CapitalLoss = 0m,
+                    TransitionalMvPerUnit = mv2027PerUnit,
+                    CpiFactor = raw.DiscountEligible ? postFactor : 1m,
+                    CpiReduction = cpiSaved,
+                    Note = JoinNotes("Pre-CGT asset: pre-1 Jul 2027 exempt; post-1 Jul 2027 indexed from 30 Jun 2027 MV", postCpiNote),
+                };
+            }
+
+            var preRaw = R2(mvTotal - raw.CostBase);
+            decimal legDisc = 0m, legOther = 0m, postRealGain = 0m, cpiReduction = 0m, capLoss = 0m;
+
+            if (preRaw >= 0 && postRaw >= 0)
+            {
+                if (raw.DiscountEligible) legDisc = preRaw;
+                else legOther = preRaw;
+
+                if (postRaw > 0)
+                {
+                    var indexedMv = raw.DiscountEligible ? R2(mvTotal * postFactor) : mvTotal;
+                    postRealGain = Math.Max(0m, R2(raw.Proceeds - indexedMv));
+                    cpiReduction = Math.Max(0m, R2(postRaw - postRealGain));
+                }
+            }
+            else if (preRaw > 0 && postRaw < 0)
+            {
+                // Overall gain stays in pre-2027 bucket; overall loss is a capital loss
+                if (raw.Gain > 0)
+                {
+                    if (raw.DiscountEligible) legDisc = raw.Gain;
+                    else legOther = raw.Gain;
+                }
+                else
+                {
+                    capLoss = -raw.Gain;
+                }
+            }
+            else if (preRaw < 0 && postRaw > 0)
+            {
+                if (raw.Gain <= 0)
+                {
+                    capLoss = -raw.Gain;
+                }
+                else
+                {
+                    var indexAllowance = raw.DiscountEligible ? R2(mvTotal * (postFactor - 1m)) : 0m;
+                    postRealGain = Math.Max(0m, R2(raw.Gain - indexAllowance));
+                    cpiReduction = Math.Max(0m, R2(raw.Gain - postRealGain));
+                }
+            }
+            else
+            {
+                capLoss = -raw.Gain;
+            }
+
+            return raw with
+            {
+                Regime = CgtRegime.TransitionalSplit,
+                LegacyDiscountGain = legDisc,
+                LegacyOtherGain = legOther,
+                Post2027RealGain = postRealGain,
+                CapitalLoss = capLoss,
+                TransitionalMvPerUnit = mv2027PerUnit,
+                CpiFactor = raw.DiscountEligible && postRealGain + cpiReduction > 0 ? postFactor : 1m,
+                CpiReduction = cpiReduction,
+                Note = JoinNotes($"Transitional split at 30 Jun 2027 MV ({mv2027PerUnit.Value:C4}/unit)", postCpiNote),
+            };
+        }
+
+        // Fallback: no 30 June 2027 market value recorded — linear time apportionment with explicit warning
+        var totalDays = Math.Max(1, raw.Disposed.DayNumber - raw.Acquired.DayNumber);
+        var preDays = Math.Clamp(CpiIndex.TransitionValuationDate.DayNumber - raw.Acquired.DayNumber, 0, totalDays);
+        var preRatio = (decimal)preDays / totalDays;
+        var postRatio = 1m - preRatio;
+
+        if (raw.Gain <= 0)
+        {
+            var loss = isPreCgt ? R2((-raw.Gain) * postRatio) : -raw.Gain;
+            return raw with
+            {
+                Regime = CgtRegime.TransitionalSplit,
+                LegacyDiscountGain = 0m,
+                LegacyOtherGain = 0m,
+                Post2027RealGain = 0m,
+                CapitalLoss = loss,
+                UsedTimeApportionmentFallback = true,
+                Note = "No 30 Jun 2027 MV recorded — used linear time-apportionment estimate",
+            };
+        }
+
+        var estPreGain = isPreCgt ? 0m : R2(raw.Gain * preRatio);
+        var estPostRaw = isPreCgt ? R2(raw.Gain * postRatio) : R2(raw.Gain - estPreGain);
+        var impliedMv = raw.CostBase + R2(raw.Gain * preRatio);
+        var estIndexAllowance = raw.DiscountEligible && impliedMv > 0 ? R2(impliedMv * (postFactor - 1m)) : 0m;
+        var estPostReal = Math.Max(0m, R2(estPostRaw - estIndexAllowance));
+        var estCpiSaved = Math.Max(0m, R2(estPostRaw - estPostReal));
+
+        return raw with
+        {
+            Regime = CgtRegime.TransitionalSplit,
+            LegacyDiscountGain = raw.DiscountEligible ? estPreGain : 0m,
+            LegacyOtherGain = raw.DiscountEligible ? 0m : estPreGain,
+            Post2027RealGain = estPostReal,
+            CapitalLoss = 0m,
+            CpiFactor = raw.DiscountEligible ? postFactor : 1m,
+            CpiReduction = estCpiSaved,
+            UsedTimeApportionmentFallback = true,
+            Note = JoinNotes("No 30 Jun 2027 MV recorded — used linear time-apportionment estimate", postCpiNote),
+        };
+    }
+
+    private static (decimal Factor, string? Note) ResolveCpiFactor(string baseQ, string dispQ, IReadOnlyDictionary<string, decimal> cpi)
+    {
+        var baseHit = CpiIndex.Lookup(baseQ, cpi);
+        var dispHit = CpiIndex.Lookup(dispQ, cpi);
+        if (baseHit.Value is not { } b || dispHit.Value is not { } d)
+            return (1m, $"CPI missing for {baseQ}/{dispQ}; factor defaulted to 1.000");
+
+        var factor = CpiIndex.Factor(d, b);
+        string? note = null;
+        if (!baseHit.Exact || !dispHit.Exact)
+            note = $"CPI fallback used ({baseHit.UsedQuarter ?? baseQ} -> {dispHit.UsedQuarter ?? dispQ}; factor {factor:0.000})";
+        return (factor, note);
+    }
+
+    private static string? JoinNotes(string primary, string? secondary) =>
+        string.IsNullOrWhiteSpace(secondary) ? primary : $"{primary}; {secondary}";
+
     /// <summary>Works out the return figures for one year's CGT events, given losses brought forward from earlier years.</summary>
     public static CgtSummary Summarise(IEnumerable<CgtEvent> events, CgtDiscountRate rate, decimal priorYearLosses = 0m)
     {
-        decimal discountGains = 0, otherGains = 0, losses = 0;
+        decimal discountGains = 0, otherGains = 0, post2027Gains = 0, losses = 0, totalCpiReduction = 0;
+        int missingTransitional = 0;
+
         foreach (var e in events)
         {
-            if (e.Gain < 0)
+            if (e.Regime is not null)
+            {
+                discountGains += e.LegacyDiscountGain ?? 0m;
+                otherGains += e.LegacyOtherGain ?? 0m;
+                post2027Gains += e.Post2027RealGain ?? 0m;
+                losses += e.CapitalLoss ?? 0m;
+                totalCpiReduction += e.CpiReduction;
+                if (e.UsedTimeApportionmentFallback)
+                    missingTransitional++;
+            }
+            else if (e.Gain < 0)
+            {
                 losses -= e.Gain;
+            }
             else if (e.DiscountEligible)
+            {
                 discountGains += e.Gain;
+            }
             else
+            {
                 otherGains += e.Gain;
+            }
         }
 
-        var available = losses + Math.Max(priorYearLosses, 0m);
+        // ATO-optimal loss offset order: unindexed/other gains first, then post-1 Jul 2027 real gains, then legacy discount gains
+        var prior = Math.Max(priorYearLosses, 0m);
+        var available = losses + prior;
+
         var toOther = Math.Min(available, otherGains);
         available -= toOther;
+
+        var toPost2027 = Math.Min(available, post2027Gains);
+        available -= toPost2027;
+
         var toDiscount = Math.Min(available, discountGains);
         available -= toDiscount;
 
         var discountGainsLeft = discountGains - toDiscount;
         var discount = Math.Round(discountGainsLeft * rate.Rate, 2, MidpointRounding.AwayFromZero);
-        var net = otherGains - toOther + discountGainsLeft - discount;
 
-        return new CgtSummary(rate, discountGains, otherGains, losses, Math.Max(priorYearLosses, 0m),
-            toOther, toDiscount, discount, net, available);
+        var netLegacy = (otherGains - toOther) + (discountGainsLeft - discount);
+        var netPost2027 = post2027Gains - toPost2027;
+        var net = netLegacy + netPost2027;
+
+        return new CgtSummary(
+            rate,
+            discountGains,
+            otherGains,
+            losses,
+            prior,
+            toOther,
+            toDiscount,
+            discount,
+            net,
+            available,
+            post2027Gains,
+            toPost2027,
+            totalCpiReduction,
+            netLegacy,
+            netPost2027,
+            missingTransitional);
     }
 
     /// <summary>
     /// Net capital losses carried into a financial year, worked out by running each earlier year's
-    /// sales through Summarise in order.
+    /// sales through Summarise in order, optionally seeded from a portfolio's opening capital loss.
     /// </summary>
-    public static decimal LossesBroughtForward(IEnumerable<CgtEvent> events, int financialYearEnd, CgtDiscountRate rate)
+    public static decimal LossesBroughtForward(
+        IEnumerable<CgtEvent> events,
+        int financialYearEnd,
+        CgtDiscountRate rate,
+        decimal openingCapitalLoss = 0m,
+        int? openingLossFy = null)
     {
-        var carried = 0m;
-        foreach (var year in events
+        var opening = Math.Max(openingCapitalLoss, 0m);
+        var earlierYears = events
             .GroupBy(e => FinancialYear.EndYearFor(e.Disposed))
             .Where(g => g.Key < financialYearEnd)
-            .OrderBy(g => g.Key))
+            .OrderBy(g => g.Key)
+            .ToList();
+
+        if (openingLossFy is { } startFy)
         {
-            carried = Summarise(year, rate, carried).LossCarriedForward;
+            if (financialYearEnd < startFy)
+            {
+                var pre = 0m;
+                foreach (var year in earlierYears)
+                    pre = Summarise(year, rate, pre).LossCarriedForward;
+                return pre;
+            }
+            var carriedFromStart = opening;
+            foreach (var year in earlierYears.Where(g => g.Key >= startFy))
+                carriedFromStart = Summarise(year, rate, carriedFromStart).LossCarriedForward;
+            return carriedFromStart;
         }
+
+        var carried = opening;
+        foreach (var year in earlierYears)
+            carried = Summarise(year, rate, carried).LossCarriedForward;
         return carried;
     }
 }
