@@ -221,7 +221,9 @@ public class Cgt2027ReformsTests
         Assert.Contains("Post2027Indexed", csv);
         Assert.Contains("\"Note with, comma and \"\"quotes\"\"\"", csv);
 
-        var inc = TaxableIncomeService.Map(null, [new TaxableIncomeLine("ASX", "BHP", 2, 500m, 0m, 500m, 214.29m, 0m, 0m, 0m, 0m, 714.29m)]);
+        var inc = new TaxableIncomeReport(
+            new TaxableIncomeSummary(0m, 500m, 214.29m, 0m, 0m, 0m, 0m, 714.29m),
+            [new TaxableIncomeLine("ASX", "BHP", 2, 500m, 0m, 500m, 214.29m, 0m, 0m, 0m, 714.29m)]);
         var incCsv = TaxReportCsv.FormatTaxableIncome(inc, report);
         Assert.Contains("Exchange,Code,Payments,CashReceived,Unfranked,Franked,FrankingCredits", incCsv);
         Assert.Contains("NetCapitalGain,4000.00", incCsv);

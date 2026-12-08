@@ -722,6 +722,19 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
   quarterly CPI seeded from 2015-Q1 to 2026-Q3) to support the Australian 1 July 2027 CGT reforms (CPI cost-base
   indexation and transitional splits for individuals and trusts). Until it is run the CGT reports use built-in CPI
   defaults and the CGT 2027 settings page says the update is needed.
+- `2026-12-08-01-handiledger-export.sql`: Accounting > Export to Xero, MYOB or HandiLedger. Widens
+  `tblLedgerExportMap.strSystem` to `VARCHAR(20)` and updates `uspSaveLedgerExportMap` to accept `'HandiLedger'` for
+  12-column HandiLedger CSV exports and 4-digit account mappings.
+- `2026-12-08-02-bas-snapshots.sql`: Tax > GST/BAS report. Adds `tblBasSnapshots` and `uspSaveBasSnapshot`,
+  `uspGetBasSnapshots` and `uspDeleteBasSnapshot` for saved BAS revisions (with ATO Document ID A1) and automatic
+  prior-BAS omission warnings (5A, W1, W2, 7D and GST activity).
+- `2026-12-08-03-allocation-rules-v2.sql`: Accounting > Allocation rules. Adds multi-word AND (`strContainsAll`),
+  exclusion NOT (`strNotContains`), amount ranges (`dblAmountMin`/`dblAmountMax`), active toggle (`bIsActive`) and
+  usage tracking (`iHitCount`/`dtmLastUsed`) to `tblAllocationRule`, plus `tblPracticeAllocationRule` (shared rules
+  per login matched across portfolios by account number and tax code) and its stored procedures.
+- `2026-12-08-04-bank-undo-batches.sql`: Unified 1-click safe Undo for bank coding (inline, bulk, rules and MCP) and
+  rule edits. Adds `tblBankUndoBatch`, `tblBankUndoItem`, `uspUndoBankAllocation` (checks optimistic concurrency,
+  locked periods and bank reconciliations before restoring a line to Unallocated) and batch helper procedures.
 
 ## API and MCP server
 
@@ -783,6 +796,9 @@ These tools have no REST path of their own; call them with `POST /api/v1/tools/{
 | `edit_cash_transaction`, `delete_cash_transaction` | yes |
 | `list_corporate_actions`; `add_split`, `delete_split`, `add_return_of_capital`, `delete_return_of_capital` | the last four (`preview: true` saves nothing) |
 | `list_journals`, `get_journal`; `save_journal`, `delete_journal` (manual journals only) | the last two |
+| `list_allocation_rules`, `test_allocation_rules`, `preview_allocation_rules`; `save_allocation_rule`, `apply_allocation_rules` | the last two |
+| `allocate_bank_transactions_bulk` (`preview: true` saves nothing), `add_trade_from_bank_transaction` | yes |
+| `list_undo_batches`; `undo_batch` | the last one |
 | `list_customers`, `list_suppliers`, `list_bills`, `get_bill` | |
 | `save_customer`, `save_supplier`, `save_invoice`, `save_bill` (`approve: true` posts), `send_invoice`, `add_invoice_payment`, `add_bill_payment` | yes |
 | `list_manual_prices`; `set_manual_price`, `delete_manual_price` | the last two |

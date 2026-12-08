@@ -9,10 +9,15 @@ namespace PortfolioManager.Core.Exports;
 
 public static class ExportSystems
 {
-    public const string Xero = "Xero", Myob = "MYOB";
-    public static readonly IReadOnlyList<string> All = [Xero, Myob];
+    public const string Xero = "Xero", Myob = "MYOB", HandiLedger = "HandiLedger";
+    public static readonly IReadOnlyList<string> All = [Xero, Myob, HandiLedger];
 
-    public static string DefaultTax(string system) => system == Myob ? "N-T" : "BAS Excluded";
+    public static string DefaultTax(string system) => system switch
+    {
+        Myob => "N-T",
+        HandiLedger => "",
+        _ => "BAS Excluded",
+    };
 }
 
 public static class ExportShapes
@@ -30,8 +35,21 @@ public static class ExportShapes
 }
 
 /// <summary>A journal line ready to export.</summary>
-public sealed record ExportLine(int JournalId, DateOnly Date, string Narration, int AccountId, int AccountNumber, string AccountName,
-    decimal Debit, decimal Credit, string? Description)
+public sealed record ExportLine(
+    int JournalId,
+    DateOnly Date,
+    string Narration,
+    int AccountId,
+    int AccountNumber,
+    string AccountName,
+    decimal Debit,
+    decimal Credit,
+    string? Description,
+    int? TaxCodeId = null,
+    decimal TaxAmount = 0m,
+    bool IsTaxLine = false,
+    string? TaxCode = null,
+    string? AccountType = null)
 {
     public decimal Amount => Debit - Credit;
 }
@@ -40,6 +58,19 @@ public sealed record ExportMapping(int AccountId, string Code, string? TaxCode);
 
 /// <summary>One journal of the export: lines with the code and tax code they go out under.</summary>
 public sealed record ExportJournal(string Narration, DateOnly Date, IReadOnlyList<(string Code, string Tax, string Description, decimal Amount)> Lines);
+
+/// <summary>Pre-export summary and warnings for a HandiLedger 12-column CSV export.</summary>
+public sealed record HandiLedgerSummary(
+    int JournalCount,
+    int LineCount,
+    decimal TotalDebits,
+    decimal TotalCredits,
+    decimal TotalGstCollected,
+    decimal TotalGstPaid,
+    IReadOnlyList<string> TruncatedCodes,
+    int UnallocatedInPeriod = 0);
+
+public sealed record HandiLedgerExport(byte[] Csv, HandiLedgerSummary Summary);
 
 public static class LedgerExportFiles
 {
@@ -120,6 +151,149 @@ public static class LedgerExportFiles
         return Encoding.UTF8.GetBytes(sb.ToString());
     }
 
+    /// <summary>
+    /// HandiLedger 12-column double-entry CSV export:
+    /// "dd/MM/yyyy",txNum,0,0,"acct4","description",debit,credit,tax,"taxCode","type","Y"
+    /// Accounts are truncated to 4 characters (HandiLedger's 4-digit chart). For per-journal exports,
+    /// GST tax lines are rolled into their source line with INP (debit) / GST (credit) tax codes so
+    /// HandiLedger records GST once while keeping debits equal to credits.
+    /// </summary>
+    public static HandiLedgerExport HandiLedger(
+        IReadOnlyList<ExportLine> rawLines,
+        string shape,
+        DateOnly to,
+        IReadOnlyDictionary<int, ExportMapping> map,
+        int unallocatedInPeriod = 0)
+    {
+        var sb = new StringBuilder();
+        var truncated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var txNum = 0;
+        var lineCount = 0;
+        decimal totalDebits = 0m, totalCredits = 0m, totalGstCollected = 0m, totalGstPaid = 0m;
+
+        string Acct4(string rawCode)
+        {
+            var trimmed = rawCode.Trim();
+            if (trimmed.Length == 0)
+                return "0000";
+            if (trimmed.Length > 4)
+            {
+                truncated.Add(trimmed);
+                return trimmed[..4];
+            }
+            return trimmed;
+        }
+
+        static string CleanNarration(string text)
+        {
+            var cleaned = text.Replace("\r", " ").Replace("\n", " ").Replace('"', '\'').Trim();
+            return cleaned.Length > 60 ? cleaned[..60] : cleaned;
+        }
+
+        void AppendRow(DateOnly date, int num, string acct4, string desc, decimal debit, decimal credit, decimal tax, string taxCode, string type)
+        {
+            lineCount++;
+            totalDebits += debit;
+            totalCredits += credit;
+            sb.Append('"').Append(date.ToString("dd/MM/yyyy", Inv)).Append("\",")
+                .Append(num.ToString(Inv)).Append(",0,0,\"")
+                .Append(acct4).Append("\",\"")
+                .Append(CleanNarration(desc)).Append("\",")
+                .Append(debit.ToString("0.00", Inv)).Append(',')
+                .Append(credit.ToString("0.00", Inv)).Append(',')
+                .Append(tax.ToString("0.00", Inv)).Append(",\"")
+                .Append(taxCode).Append("\",\"")
+                .Append(type).Append("\",\"Y\"\r\n");
+        }
+
+        if (shape == ExportShapes.Journals)
+        {
+            string Code(ExportLine l) => map.TryGetValue(l.AccountId, out var m) && m.Code.Length > 0 ? m.Code : l.AccountNumber.ToString(Inv);
+            string? MappedTax(ExportLine l) => map.TryGetValue(l.AccountId, out var m) && m.TaxCode is { Length: > 0 } t ? t : null;
+
+            foreach (var group in rawLines.GroupBy(l => (l.JournalId, l.Date, l.Narration))
+                         .OrderBy(g => g.Key.Date).ThenBy(g => g.Key.JournalId))
+            {
+                var lines = group.ToList();
+                // Roll separate tax-control lines into their source line when balanced so HandiLedger gets gross + tax column
+                var taxLines = lines.Where(l => l.IsTaxLine).ToList();
+                var nonTaxLines = lines.Where(l => !l.IsTaxLine).ToList();
+                var taxLinesTotal = Math.Round(taxLines.Sum(l => l.Amount), 2);
+                var embeddedTaxTotal = Math.Round(nonTaxLines.Sum(l => l.TaxAmount == 0 ? 0m : l.Debit > 0 ? l.TaxAmount : -l.TaxAmount), 2);
+                var rollTax = taxLines.Count > 0 && taxLinesTotal == embeddedTaxTotal;
+                var exportRows = rollTax ? nonTaxLines : lines;
+
+                if (exportRows.Count == 0)
+                    continue;
+
+                // Determine HandiLedger entry type: R (receipt into bank), P (payment from bank), or J (general journal)
+                var bankMovement = exportRows
+                    .Where(l => l.AccountName.Contains("Bank", StringComparison.OrdinalIgnoreCase)
+                                || l.AccountName.Contains("Cash", StringComparison.OrdinalIgnoreCase))
+                    .Sum(l => l.Amount);
+                var entryType = bankMovement > 0 ? "R" : bankMovement < 0 ? "P" : "J";
+
+                txNum++;
+                foreach (var l in exportRows)
+                {
+                    var taxAbs = rollTax ? Math.Round(Math.Abs(l.TaxAmount), 2) : 0m;
+                    var grossDebit = Math.Round(l.Debit + (l.Debit > 0 ? taxAbs : 0m), 2);
+                    var grossCredit = Math.Round(l.Credit + (l.Credit > 0 ? taxAbs : 0m), 2);
+                    if (grossDebit == 0m && grossCredit == 0m)
+                        continue;
+
+                    var tax = 0m;
+                    var taxCode = "";
+                    if (taxAbs > 0m)
+                    {
+                        if (grossDebit > 0m)
+                        {
+                            tax = taxAbs;
+                            taxCode = MappedTax(l) ?? "INP";
+                            totalGstPaid += taxAbs;
+                        }
+                        else
+                        {
+                            tax = -taxAbs;
+                            taxCode = MappedTax(l) ?? "GST";
+                            totalGstCollected += taxAbs;
+                        }
+                    }
+
+                    var desc = string.IsNullOrWhiteSpace(l.Description) ? group.Key.Narration : l.Description!;
+                    AppendRow(group.Key.Date, txNum, Acct4(Code(l)), desc, grossDebit, grossCredit, tax, taxCode, entryType);
+                }
+            }
+        }
+        else
+        {
+            var journals = Build(rawLines, shape, ExportSystems.HandiLedger, to, map);
+            foreach (var j in journals)
+            {
+                txNum++;
+                foreach (var l in j.Lines)
+                {
+                    var debit = l.Amount > 0 ? Math.Round(l.Amount, 2) : 0m;
+                    var credit = l.Amount < 0 ? Math.Round(-l.Amount, 2) : 0m;
+                    if (debit == 0m && credit == 0m)
+                        continue;
+                    AppendRow(j.Date, txNum, Acct4(l.Code), l.Description, debit, credit, 0m, "", "J");
+                }
+            }
+        }
+
+        var summary = new HandiLedgerSummary(
+            txNum,
+            lineCount,
+            Math.Round(totalDebits, 2),
+            Math.Round(totalCredits, 2),
+            Math.Round(totalGstCollected, 2),
+            Math.Round(totalGstPaid, 2),
+            truncated.OrderBy(c => c, StringComparer.Ordinal).ToList(),
+            unallocatedInPeriod);
+        return new HandiLedgerExport(Encoding.UTF8.GetBytes(sb.ToString()), summary);
+    }
+
     private static string Text(string value)
     {
         if (value.Length > 0 && "=+@".Contains(value[0]))
@@ -165,17 +339,25 @@ public sealed class LedgerExportService(IDbConnectionFactory db, RealisedGainSer
         var rows = await con.QueryAsync("""
             SELECT J.iJournalID AS JournalId, J.dtmTransactionDate AS [Date], ISNULL(J.strDescription, '') AS Narration,
                    L.iAccountID AS AccountId, A.iAccountNumber AS AccountNumber, A.strAccountName AS AccountName,
-                   ISNULL(L.dblDebit, 0) AS Debit, ISNULL(L.dblCredit, 0) AS Credit, L.strDescription AS [Description]
+                   ISNULL(L.dblDebit, 0) AS Debit, ISNULL(L.dblCredit, 0) AS Credit, L.strDescription AS [Description],
+                   L.iTaxCodeID AS TaxCodeId, ISNULL(L.dblTaxAmount, 0) AS TaxAmount, ISNULL(L.bIsTaxLine, 0) AS IsTaxLine,
+                   T.strCode AS TaxCode, A.strAccountType AS AccountType
             FROM tblJournal J
             JOIN tblJournalLines L ON L.iJournalID = J.iJournalID
             JOIN tblChartOfAccounts A ON A.iAccountID = L.iAccountID
+            LEFT JOIN tblTaxCodes T ON T.iTaxCodeID = L.iTaxCodeID AND T.iUserID = J.iUserID
             WHERE J.iUserID = @portfolioId AND J.dtmTransactionDate <= @to AND (@from IS NULL OR J.dtmTransactionDate >= @from)
             ORDER BY J.dtmTransactionDate, J.iJournalID, L.iJournalLineID
             """, new { portfolioId, from = from?.ToDateTime(TimeOnly.MinValue), to = to.ToDateTime(TimeOnly.MinValue) });
         return rows.Cast<IDictionary<string, object?>>().Select(r => new ExportLine(
                 Db.Int(r, "JournalId") ?? 0, Db.Date(r, "Date") ?? default, Db.Str(r, "Narration"), Db.Int(r, "AccountId") ?? 0,
                 Db.Int(r, "AccountNumber") ?? 0, Db.Str(r, "AccountName").Trim(), Db.Dec(r, "Debit") ?? 0, Db.Dec(r, "Credit") ?? 0,
-                Db.Str(r, "Description") is { Length: > 0 } d ? d : null))
+                Db.Str(r, "Description") is { Length: > 0 } d ? d : null,
+                Db.Int(r, "TaxCodeId"),
+                Db.Dec(r, "TaxAmount") ?? 0,
+                Db.Bool(r, "IsTaxLine") ?? false,
+                Db.Str(r, "TaxCode") is { Length: > 0 } tc ? tc : null,
+                Db.Str(r, "AccountType") is { Length: > 0 } at ? at : null))
             .ToList();
     }
 }

@@ -8,9 +8,9 @@ using PortfolioManager.Web.Services;
 
 namespace PortfolioManager.Web.Pages.Accounting;
 
-/// <summary>Download the ledger as a Xero manual journal or MYOB general journal import file, with each account's code in that system.</summary>
-public class ExportModel(CurrentPortfolio current, LedgerExportService export, ChartOfAccountsService chart, AccountingLinkService link,
-    AccountingLinkOptions linkOptions, AccountingTokenProtector protector, SiteBranding site) : PageModel
+/// <summary>Download the ledger as a Xero manual journal, MYOB general journal, or HandiLedger 12-column CSV import file.</summary>
+public class ExportModel(CurrentPortfolio current, LedgerExportService export, ChartOfAccountsService chart, BankImportService bankImports,
+    AccountingLinkService link, AccountingLinkOptions linkOptions, AccountingTokenProtector protector, SiteBranding site) : PageModel
 {
     [BindProperty(SupportsGet = true)] public string System { get; set; } = ExportSystems.Xero;
     [BindProperty(SupportsGet = true)] public string Shape { get; set; } = ExportShapes.Journals;
@@ -31,9 +31,10 @@ public class ExportModel(CurrentPortfolio current, LedgerExportService export, C
     public IReadOnlyDictionary<int, ExportMapping> Current { get; private set; } = new Dictionary<int, ExportMapping>();
 
     /// <summary>The host has registered the site with this system, so a portfolio can connect and send directly.</summary>
-    public bool CanConnect => linkOptions.IsConfigured(System);
+    public bool CanConnect => System != ExportSystems.HandiLedger && linkOptions.IsConfigured(System);
     public AccountingConnection? Connection { get; private set; }
     public IReadOnlyList<AccountingSend> Sends { get; private set; } = [];
+    public HandiLedgerSummary? HandiSummary { get; private set; }
 
     /// <summary>The address Xero or MYOB sends the sign-in back to; it must match the one registered with them.</summary>
     public static string RedirectUri(HttpRequest request, SiteBranding site) =>
@@ -45,8 +46,19 @@ public class ExportModel(CurrentPortfolio current, LedgerExportService export, C
             return;
         Accounts = (await chart.GetAccountsAsync(Portfolio!.PortfolioId)).Where(a => a.Postable != false).OrderBy(a => a.Number).ToList();
         Current = await export.GetMapAsync(Portfolio.PortfolioId, System);
-        Connection = await link.GetAsync(Portfolio.PortfolioId, System);
-        Sends = await link.GetSendsAsync(Portfolio.PortfolioId, System);
+        if (System == ExportSystems.HandiLedger)
+        {
+            var from = Shape == ExportShapes.Balances ? null : From;
+            var lines = await export.GetLinesAsync(Portfolio.PortfolioId, from, To!.Value);
+            var unallocated = (await bankImports.GetUnallocatedAsync(Portfolio.PortfolioId))
+                .Count(u => (from is null || u.Date >= from.Value) && u.Date <= To.Value);
+            HandiSummary = LedgerExportFiles.HandiLedger(lines, Shape, To.Value, Current, unallocated).Summary;
+        }
+        else
+        {
+            Connection = await link.GetAsync(Portfolio.PortfolioId, System);
+            Sends = await link.GetSendsAsync(Portfolio.PortfolioId, System);
+        }
     }
 
     /// <summary>Starts the sign-in at Xero or MYOB; the answer comes back to /Accounting/Connected.</summary>
@@ -106,13 +118,24 @@ public class ExportModel(CurrentPortfolio current, LedgerExportService export, C
         if (await LoadAsync() is not { } p)
             return Forbid();
         var lines = await export.GetLinesAsync(p.PortfolioId, Shape == ExportShapes.Balances ? null : From, To!.Value);
-        var journals = LedgerExportFiles.Build(lines, Shape, System, To.Value, await export.GetMapAsync(p.PortfolioId, System));
+        var map = await export.GetMapAsync(p.PortfolioId, System);
+        var name = $"{System.ToLowerInvariant()}-{Shape.ToLowerInvariant()}-{To:yyyy-MM-dd}";
+        if (System == ExportSystems.HandiLedger)
+        {
+            var hl = LedgerExportFiles.HandiLedger(lines, Shape, To.Value, map);
+            if (hl.Summary.LineCount == 0)
+            {
+                TempData["Error"] = "There's nothing in the ledger for those dates.";
+                return RedirectToPage(new { System, Shape, From = From?.ToString("yyyy-MM-dd"), To = To?.ToString("yyyy-MM-dd") });
+            }
+            return File(hl.Csv, "text/csv", name + ".csv");
+        }
+        var journals = LedgerExportFiles.Build(lines, Shape, System, To.Value, map);
         if (journals.Count == 0)
         {
             TempData["Error"] = "There's nothing in the ledger for those dates.";
             return RedirectToPage(new { System, Shape, From = From?.ToString("yyyy-MM-dd"), To = To?.ToString("yyyy-MM-dd") });
         }
-        var name = $"{System.ToLowerInvariant()}-{Shape.ToLowerInvariant()}-{To:yyyy-MM-dd}";
         return System == ExportSystems.Myob
             ? File(LedgerExportFiles.Myob(journals), "text/plain", name + ".txt")
             : File(LedgerExportFiles.Xero(journals), "text/csv", name + ".csv");

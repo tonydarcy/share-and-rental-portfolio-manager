@@ -128,7 +128,10 @@ public class BankImportModel(CurrentPortfolio current, BankImportService imports
         try
         {
             if (ApplyRules)
-                applied = await rules.ApplyAsync(Portfolio.PortfolioId);
+            {
+                var userId = CurrentPortfolio.UserId(User);
+                applied = await rules.ApplyAsync(Portfolio.PortfolioId, ownerLoginId: userId, actorUserId: userId, source: "Web");
+            }
         }
         catch (Exception ex)
         {
@@ -139,6 +142,8 @@ public class BankImportModel(CurrentPortfolio current, BankImportService imports
                               (skipped > 0 ? $", skipping {skipped} already imported." : ".") +
                               (applied is { Allocated: > 0 } ? $" Allocation rules allocated {applied.Allocated}." : "") +
                               " Allocate the rest on the Unallocated page.";
+        if (applied?.BatchKey is { Length: > 0 } undoKey)
+            TempData["UndoBatchKey"] = undoKey;
         return RedirectToPage("/Accounting/Unallocated");
     }
 

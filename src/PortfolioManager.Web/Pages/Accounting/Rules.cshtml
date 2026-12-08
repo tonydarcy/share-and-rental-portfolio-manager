@@ -3,12 +3,14 @@
 @{
     ViewData["Title"] = "Allocation rules";
     var editing = Model.Input.RuleId is not null;
-    var taxed = Model.TaxCodes.Count > 0 || Model.Rules.Any(r => r.TaxCodeId is not null);
+    var taxed = Model.TaxCodes.Count > 0 || Model.AllRules.Any(r => r.TaxCodeId is not null || !string.IsNullOrEmpty(r.TaxCode));
 }
 
-<div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom">
+<div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom gap-2">
     <h1 class="h2 mb-0">Allocation rules</h1>
-    <a asp-page="/Accounting/Unallocated" class="btn btn-sm btn-outline-secondary">Unallocated transactions</a>
+    <div class="d-flex gap-2">
+        <a asp-page="/Accounting/Unallocated" class="btn btn-sm btn-outline-secondary">Unallocated transactions</a>
+    </div>
 </div>
 
 @if (Model.Portfolio is null)
@@ -17,40 +19,148 @@
     return;
 }
 
-<p class="text-muted">
-    "Bank lines containing this text go to that account." Rules are tried from the top, and the first match wins. They are applied
-    when a statement is imported, and with <strong>Apply rules</strong> on the Unallocated page. Case and spacing don't matter.
-    Payouts and trades still need matching by hand, so the cash isn't counted twice.
+<p class="text-muted small">
+    Match bank lines using up to 5 required phrases (AND), up to 5 excluded phrases (NOT), direction and optional amount range.
+    <strong>Portfolio rules</strong> run first, followed by your shared <strong>Practice rules</strong> (matched across all of your portfolios by account number and tax code).
 </p>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <ul class="nav nav-pills nav-pills-sm">
+        <li class="nav-item">
+            <a class="nav-link py-1 @(Model.Scope == "all" ? "active" : "")" asp-route-scope="all" asp-route-search="@Model.Search">
+                All <span class="badge text-bg-light text-dark ms-1">@Model.AllRules.Count</span>
+            </a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link py-1 @(Model.Scope == "portfolio" ? "active" : "")" asp-route-scope="portfolio" asp-route-search="@Model.Search">
+                Portfolio <span class="badge text-bg-light text-dark ms-1">@Model.PortfolioRuleCount</span>
+            </a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link py-1 @(Model.Scope == "practice" ? "active" : "")" asp-route-scope="practice" asp-route-search="@Model.Search">
+                Practice library <span class="badge text-bg-light text-dark ms-1">@Model.PracticeRuleCount</span>
+            </a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link py-1 @(Model.Scope == "problems" ? "active" : "")" asp-route-scope="problems" asp-route-search="@Model.Search">
+                Problems
+                <span class="badge @(Model.ProblemCount > 0 ? "text-bg-warning" : "text-bg-light text-dark") ms-1">@Model.ProblemCount</span>
+            </a>
+        </li>
+    </ul>
+    <form method="get" class="d-flex gap-1">
+        <input type="hidden" name="scope" value="@Model.Scope" />
+        <input type="search" name="search" value="@Model.Search" class="form-control form-control-sm" placeholder="Filter rules..." />
+        <button type="submit" class="btn btn-sm btn-outline-secondary">Filter</button>
+    </form>
+</div>
 
 <div class="card shadow-sm mb-4">
     <div class="table-responsive">
         <table class="table table-sm align-middle mb-0">
             <thead class="table-light">
-                <tr><th class="text-end">Order</th><th>Contains</th><th>Applies to</th><th>Account</th>@if (taxed) { <th>@Model.TaxName code</th> }<th>Description</th><th></th></tr>
+                <tr>
+                    <th class="text-end">Order</th>
+                    <th>Scope</th>
+                    <th>Match words (AND / NOT)</th>
+                    <th>Applies to</th>
+                    <th>Account</th>
+                    @if (taxed) { <th>@Model.TaxName</th> }
+                    <th>Status / Hits</th>
+                    <th></th>
+                </tr>
             </thead>
             <tbody>
-                @if (Model.Rules.Count == 0)
+                @if (Model.VisibleRules.Count == 0)
                 {
-                    <tr><td colspan="@(taxed ? 7 : 6)" class="text-center text-muted p-4">No rules yet. Add one below, or tick "make a rule" when you allocate a line.</td></tr>
+                    <tr><td colspan="@(taxed ? 8 : 7)" class="text-center text-muted p-4">No rules match this filter. Add one below, or click <strong>+ Rule</strong> on the Unallocated page.</td></tr>
                 }
-                @foreach (var r in Model.Rules)
+                @foreach (var r in Model.VisibleRules)
                 {
-                    <tr class="@(r.RuleId == Model.Input.RuleId ? "table-active" : "")">
+                    var diag = Model.Diagnostics.TryGetValue((r.IsPractice, r.RuleId), out var d) ? d : null;
+                    <tr class="@(r.RuleId == Model.Input.RuleId && r.IsPractice == Model.Input.IsPractice ? "table-active" : "") @(!r.IsActive ? "opacity-75" : "")">
                         <td class="text-end text-muted">@r.SortOrder</td>
-                        <td class="fw-bold">@r.Contains</td>
-                        <td>@RuleDirection.Label(r.Direction)</td>
-                        <td>@r.AccountName</td>
+                        <td>
+                            @if (r.IsPractice)
+                            {
+                                <span class="badge text-bg-primary">Practice</span>
+                            }
+                            else
+                            {
+                                <span class="badge text-bg-secondary">Portfolio</span>
+                            }
+                        </td>
+                        <td>
+                            <div class="fw-bold">@string.Join(" + ", r.IncludeWords)</div>
+                            @if (r.ExcludeWords.Count > 0)
+                            {
+                                <div class="small text-danger">NOT: @string.Join(", ", r.ExcludeWords)</div>
+                            }
+                            @if (r.AmountMin is not null || r.AmountMax is not null)
+                            {
+                                <div class="small text-muted">Amount: @(r.AmountMin?.ToString("C") ?? "any") – @(r.AmountMax?.ToString("C") ?? "any")</div>
+                            }
+                            @if (r.Description is { Length: > 0 } desc)
+                            {
+                                <div class="small text-muted">→ @desc</div>
+                            }
+                        </td>
+                        <td class="small">@RuleDirection.Label(r.Direction)</td>
+                        <td class="small">@r.AccountName</td>
                         @if (taxed)
                         {
-                            <td>@(r.TaxCode ?? "")</td>
+                            <td class="small">@(r.TaxCode ?? "")</td>
                         }
-                        <td class="text-muted">@(r.Description ?? "The bank's description")</td>
+                        <td class="small">
+                            @if (diag is { Level: RuleDiagnostic.Error })
+                            {
+                                <span class="badge text-bg-danger" title="@diag.Summary">Error</span>
+                                <div class="text-danger">@diag.Summary</div>
+                            }
+                            else if (diag is { Level: RuleDiagnostic.Warning })
+                            {
+                                <span class="badge text-bg-warning" title="@diag.Summary">Check</span>
+                                <div class="text-muted">@diag.Summary</div>
+                            }
+                            else
+                            {
+                                <span class="badge text-bg-success">Active</span>
+                            }
+                            @if (r.HitCount > 0)
+                            {
+                                <div class="text-muted">@r.HitCount hit@(r.HitCount == 1 ? "" : "s")@(r.LastUsed is { } lu ? $" · {lu:d MMM}" : "")</div>
+                            }
+                        </td>
                         <td class="text-end text-nowrap">
-                            <a asp-route-id="@r.RuleId" class="btn btn-sm btn-outline-secondary">Edit</a>
-                            <form method="post" asp-page-handler="Delete" asp-route-ruleId="@r.RuleId" class="d-inline"
+                            <a asp-route-id="@r.RuleId" asp-route-practice="@r.IsPractice" asp-route-scope="@Model.Scope" class="btn btn-sm btn-outline-secondary py-0">Edit</a>
+                            <form method="post" asp-page-handler="Toggle" asp-route-ruleId="@r.RuleId" asp-route-isPractice="@r.IsPractice" asp-route-active="@(!r.IsActive)" class="d-inline">
+                                <input type="hidden" name="Scope" value="@Model.Scope" />
+                                <input type="hidden" name="Search" value="@Model.Search" />
+                                <button type="submit" class="btn btn-sm btn-outline-secondary py-0" title="@(r.IsActive ? "Disable rule" : "Enable rule")">
+                                    @(r.IsActive ? "Pause" : "Enable")
+                                </button>
+                            </form>
+                            @if (!r.IsPractice)
+                            {
+                                <form method="post" asp-page-handler="Promote" asp-route-ruleId="@r.RuleId" class="d-inline">
+                                    <input type="hidden" name="Scope" value="@Model.Scope" />
+                                    <input type="hidden" name="Search" value="@Model.Search" />
+                                    <button type="submit" class="btn btn-sm btn-outline-primary py-0" title="Copy to Practice rules library">To Practice</button>
+                                </form>
+                            }
+                            else if (r.AccountId > 0)
+                            {
+                                <form method="post" asp-page-handler="CopyToPortfolio" asp-route-ruleId="@r.RuleId" class="d-inline">
+                                    <input type="hidden" name="Scope" value="@Model.Scope" />
+                                    <input type="hidden" name="Search" value="@Model.Search" />
+                                    <button type="submit" class="btn btn-sm btn-outline-primary py-0" title="Copy into this portfolio as an override">To Portfolio</button>
+                                </form>
+                            }
+                            <form method="post" asp-page-handler="Delete" asp-route-ruleId="@r.RuleId" asp-route-isPractice="@r.IsPractice" class="d-inline"
                                   onsubmit="return confirm('Delete this rule? Lines it already allocated stay as they are.');">
-                                <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
+                                <input type="hidden" name="Scope" value="@Model.Scope" />
+                                <input type="hidden" name="Search" value="@Model.Search" />
+                                <button type="submit" class="btn btn-sm btn-outline-danger py-0">Delete</button>
                             </form>
                         </td>
                     </tr>
@@ -60,61 +170,164 @@
     </div>
 </div>
 
-<h2 class="h5">@(editing ? "Edit rule" : "Add a rule")</h2>
-<div asp-validation-summary="All" class="alert alert-danger py-2" role="alert"></div>
-<form method="post" asp-page-handler="Save" class="card shadow-sm">
-    <input type="hidden" asp-for="Input.RuleId" />
-    <div class="card-body row g-2 align-items-end">
-        <div class="col-md-4">
-            <label asp-for="Input.Contains" class="form-label">Lines containing</label>
-            <input asp-for="Input.Contains" class="form-control" maxlength="200" required placeholder="e.g. ACCOUNT FEE" />
-        </div>
-        <div class="col-md-2">
-            <label asp-for="Input.Direction" class="form-label">Applies to</label>
-            <select asp-for="Input.Direction" class="form-select">
-                @foreach (var d in RuleDirection.All)
+<div class="row g-4">
+    <div class="col-lg-7">
+        <h2 class="h5">@(editing ? (Model.Input.IsPractice ? "Edit practice rule" : "Edit rule") : "Add a rule")</h2>
+        <div asp-validation-summary="All" class="alert alert-danger py-2" role="alert"></div>
+        <form method="post" asp-page-handler="Save" class="card shadow-sm">
+            <input type="hidden" asp-for="Input.RuleId" />
+            <input type="hidden" name="Scope" value="@Model.Scope" />
+            <input type="hidden" name="Search" value="@Model.Search" />
+            <div class="card-body row g-2 align-items-end">
+                <div class="col-md-6">
+                    <label asp-for="Input.Contains" class="form-label small mb-1">Primary text to match *</label>
+                    <input asp-for="Input.Contains" class="form-control form-control-sm" maxlength="200" required placeholder="e.g. ACCOUNT FEE" />
+                </div>
+                <div class="col-md-6">
+                    <label asp-for="Input.ContainsAll" class="form-label small mb-1">Additional required words (AND, comma-separated)</label>
+                    <input asp-for="Input.ContainsAll" class="form-control form-control-sm" maxlength="500" placeholder="Optional, up to 4 more e.g. MONTHLY, CBA" />
+                </div>
+                <div class="col-md-6">
+                    <label asp-for="Input.NotContains" class="form-label small mb-1">Exclude if narration contains (NOT, comma-separated)</label>
+                    <input asp-for="Input.NotContains" class="form-control form-control-sm" maxlength="500" placeholder="Optional, up to 5 e.g. REFUND, REVERSAL" />
+                </div>
+                <div class="col-md-3">
+                    <label asp-for="Input.Direction" class="form-label small mb-1">Applies to</label>
+                    <select asp-for="Input.Direction" class="form-select form-select-sm">
+                        @foreach (var d in RuleDirection.All)
+                        {
+                            <option value="@d">@RuleDirection.Label(d)</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label asp-for="Input.SortOrder" class="form-label small mb-1">Order / weight</label>
+                    <input asp-for="Input.SortOrder" type="number" class="form-control form-control-sm" placeholder="auto" />
+                </div>
+                <div class="col-md-6">
+                    <label asp-for="Input.AccountId" class="form-label small mb-1">Go to account *</label>
+                    <select asp-for="Input.AccountId" class="form-select form-select-sm" required>
+                        <option value="">-- Choose an account --</option>
+                        @foreach (var a in Model.Accounts)
+                        {
+                            <option value="@a.AccountId">@a.DisplayName</option>
+                        }
+                    </select>
+                </div>
+                @if (Model.TaxCodes.Count > 0)
                 {
-                    <option value="@d">@RuleDirection.Label(d)</option>
+                    <div class="col-md-6">
+                        <label asp-for="Input.TaxCodeId" class="form-label small mb-1">@Model.TaxName code</label>
+                        <select asp-for="Input.TaxCodeId" class="form-select form-select-sm">
+                            <option value="">No @Model.TaxName</option>
+                            @foreach (var c in Model.TaxCodes)
+                            {
+                                <option value="@c.TaxCodeId">@c.Display</option>
+                            }
+                        </select>
+                    </div>
                 }
-            </select>
-        </div>
-        <div class="col-md-4">
-            <label asp-for="Input.AccountId" class="form-label">Go to account</label>
-            <select asp-for="Input.AccountId" class="form-select" required>
-                <option value="">-- Choose an account --</option>
-                @foreach (var a in Model.Accounts)
-                {
-                    <option value="@a.AccountId">@a.DisplayName</option>
-                }
-            </select>
-        </div>
-        <div class="col-md-2">
-            <label asp-for="Input.SortOrder" class="form-label">Order</label>
-            <input asp-for="Input.SortOrder" type="number" class="form-control" placeholder="last" />
-        </div>
-        @if (Model.TaxCodes.Count > 0)
-        {
-            <div class="col-md-4">
-                <label asp-for="Input.TaxCodeId" class="form-label">@Model.TaxName code</label>
-                <select asp-for="Input.TaxCodeId" class="form-select">
-                    <option value="">No @Model.TaxName</option>
-                    @foreach (var c in Model.TaxCodes)
+                <div class="col-md-3">
+                    <label asp-for="Input.AmountMin" class="form-label small mb-1">Min amount ($)</label>
+                    <input asp-for="Input.AmountMin" type="number" step="0.01" min="0" class="form-control form-control-sm" placeholder="Any" />
+                </div>
+                <div class="col-md-3">
+                    <label asp-for="Input.AmountMax" class="form-label small mb-1">Max amount ($)</label>
+                    <input asp-for="Input.AmountMax" type="number" step="0.01" min="0" class="form-control form-control-sm" placeholder="Any" />
+                </div>
+                <div class="col-md-6">
+                    <label asp-for="Input.Description" class="form-label small mb-1">Allocation description (optional)</label>
+                    <input asp-for="Input.Description" class="form-control form-control-sm" maxlength="500" placeholder="Leave blank to keep the bank's description" />
+                </div>
+                <div class="col-md-6 d-flex flex-wrap gap-3 pt-1">
+                    <div class="form-check">
+                        <input asp-for="Input.IsActive" class="form-check-input" />
+                        <label asp-for="Input.IsActive" class="form-check-label small">Active</label>
+                    </div>
+                    <div class="form-check">
+                        @if (editing)
+                        {
+                            <input type="hidden" asp-for="Input.IsPractice" />
+                            <input type="checkbox" class="form-check-input" checked="@Model.Input.IsPractice" disabled />
+                        }
+                        else
+                        {
+                            <input asp-for="Input.IsPractice" class="form-check-input" />
+                        }
+                        <label asp-for="Input.IsPractice" class="form-check-label small">Save to Practice library (shared across my portfolios)</label>
+                    </div>
+                </div>
+                <div class="col-md-6 d-flex gap-2 justify-content-end pt-1">
+                    @if (editing)
                     {
-                        <option value="@c.TaxCodeId">@c.Display</option>
+                        <a asp-page="/Accounting/Rules" asp-route-scope="@Model.Scope" class="btn btn-sm btn-outline-secondary">Cancel</a>
                     }
-                </select>
+                    <button type="submit" class="btn btn-sm btn-primary">@(editing ? "Save rule" : "Add rule")</button>
+                </div>
             </div>
-        }
-        <div class="col-md-@(Model.TaxCodes.Count > 0 ? 4 : 8)">
-            <label asp-for="Input.Description" class="form-label">Description on the allocation (optional)</label>
-            <input asp-for="Input.Description" class="form-control" maxlength="500" placeholder="Leave blank to keep the bank's description" />
-        </div>
-        <div class="col-md-4 d-flex gap-2">
-            <button type="submit" class="btn btn-primary flex-grow-1">@(editing ? "Save rule" : "Add rule")</button>
-            @if (editing)
-            {
-                <a asp-page="/Accounting/Rules" class="btn btn-outline-secondary">Cancel</a>
-            }
+        </form>
+    </div>
+
+    <div class="col-lg-5">
+        <h2 class="h5">Which rule would fire?</h2>
+        <div class="card shadow-sm">
+            <div class="card-body">
+                <p class="small text-muted mb-2">Paste a bank narration and amount to test every portfolio and practice rule live.</p>
+                <form method="get" class="row g-2 align-items-end">
+                    <input type="hidden" name="scope" value="@Model.Scope" />
+                    <input type="hidden" name="search" value="@Model.Search" />
+                    <div class="col-12">
+                        <label for="testDesc" class="form-label small mb-1">Bank narration</label>
+                        <input id="testDesc" name="TestDescription" value="@Model.TestDescription" class="form-control form-control-sm" placeholder="e.g. BP SERVICE STATION 4421" required />
+                    </div>
+                    <div class="col-5">
+                        <label for="testAmt" class="form-label small mb-1">Amount ($)</label>
+                        <input id="testAmt" name="TestAmount" type="number" step="0.01" min="0" value="@(Model.TestAmount?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "50")" class="form-control form-control-sm" />
+                    </div>
+                    <div class="col-4">
+                        <label for="testDir" class="form-label small mb-1">Side</label>
+                        <select id="testDir" name="TestDirection" class="form-select form-select-sm">
+                            <option value="@RuleDirection.Withdrawal" selected="@(Model.TestDirection == RuleDirection.Withdrawal)">Withdrawal</option>
+                            <option value="@RuleDirection.Deposit" selected="@(Model.TestDirection == RuleDirection.Deposit)">Deposit</option>
+                        </select>
+                    </div>
+                    <div class="col-3">
+                        <button type="submit" class="btn btn-sm btn-success w-100">Test</button>
+                    </div>
+                </form>
+
+                @if (Model.TestResult is { } test)
+                {
+                    <hr class="my-3" />
+                    @if (test.Winner is { } win)
+                    {
+                        <div class="alert alert-success py-2 small mb-2">
+                            <strong>Winner:</strong>
+                            <span class="badge @(win.IsPractice ? "text-bg-primary" : "text-bg-secondary")">@(win.IsPractice ? "Practice" : "Portfolio") #@win.RuleId</span>
+                            “@string.Join(" + ", win.IncludeWords)” → <strong>@win.AccountName</strong>@(win.TaxCode is { Length: > 0 } tc ? $" ({tc})" : "")
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="alert alert-secondary py-2 small mb-2">No rule would fire for this narration.</div>
+                    }
+                    <div class="table-responsive" style="max-height: 16rem;">
+                        <table class="table table-sm small mb-0">
+                            <thead><tr><th>Rule</th><th>Target</th><th>Result</th></tr></thead>
+                            <tbody>
+                                @foreach (var ev in test.Evaluations)
+                                {
+                                    <tr class="@(ev.IsWinner ? "table-success" : ev.Matched ? "table-light" : "")">
+                                        <td>@(ev.Rule.IsPractice ? "P" : "C")#@ev.Rule.RuleId @ev.Rule.Contains</td>
+                                        <td>@ev.Rule.AccountName</td>
+                                        <td class="@(ev.IsWinner ? "fw-bold text-success" : "text-muted")">@ev.Status</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
         </div>
     </div>
-</form>
+</div>

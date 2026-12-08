@@ -245,13 +245,92 @@
                         </p>
                         <form method="post" asp-page-handler="NewPayout" asp-route-id="@line.LineId">
                             <partial name="~/Pages/Payouts/_PayoutFields.cshtml" for="PayoutInput" />
-                            <button type="submit" class="btn btn-success">Save payout and match</button>
+                            <div class="d-flex flex-wrap gap-2 align-items-center">
+                                <button type="submit" class="btn btn-success">Save payout and match</button>
+                                <button type="button" class="btn btn-sm btn-outline-primary" id="btnFranking30">Fill 100% franked (30% credit)</button>
+                            </div>
                         </form>
                     }
                 </div>
             </div>
         </div>
     }
+
+    <div class="accordion-item">
+        <h2 class="accordion-header">
+            <button class="accordion-button @Collapsed("newtrade")" type="button" data-bs-toggle="collapse" data-bs-target="#newTrade">
+                Record a new share @(line.IsDeposit ? "sale" : "purchase") for this transaction
+            </button>
+        </h2>
+        <div id="newTrade" class="accordion-collapse collapse @Show("newtrade")" data-bs-parent="#allocate">
+            <div class="accordion-body">
+                @if (!postsJournals)
+                {
+                    <p class="text-muted mb-0">This portfolio is single-entry, so trades don't post ledger journals to match. Record the trade on the Trades page instead.</p>
+                }
+                else
+                {
+                    <p class="small text-muted">
+                        Records a share <strong>@(line.IsDeposit ? "Sell" : "Buy")</strong> settling for @Math.Abs(line.Amount).ToString("C") and matches it through Trade Clearing in one step,
+                        so cash is counted once. The unit price is worked out automatically from your units and brokerage.
+                    </p>
+                    <form method="post" asp-page-handler="NewTrade" asp-route-id="@line.LineId" class="row g-2 align-items-end">
+                        <div class="col-md-2">
+                            <label asp-for="TradeInput.Market" class="form-label small mb-1">Exchange *</label>
+                            <input asp-for="TradeInput.Market" class="form-control form-control-sm text-uppercase" required maxlength="50" />
+                        </div>
+                        <div class="col-md-3">
+                            <label asp-for="TradeInput.Code" class="form-label small mb-1">Stock code *</label>
+                            <input asp-for="TradeInput.Code" list="knownSecuritiesList" class="form-control form-control-sm text-uppercase" required maxlength="50" placeholder="e.g. BHP" />
+                            <datalist id="knownSecuritiesList">
+                                @foreach (var s in Model.KnownSecurities)
+                                {
+                                    <option value="@s.Code">@s.Code (@s.Market) @s.Name</option>
+                                }
+                            </datalist>
+                        </div>
+                        <div class="col-md-4">
+                            <label asp-for="TradeInput.Name" class="form-label small mb-1">Security name (optional)</label>
+                            <input asp-for="TradeInput.Name" class="form-control form-control-sm" maxlength="500" />
+                        </div>
+                        <div class="col-md-3">
+                            <label asp-for="TradeInput.TradeDate" class="form-label small mb-1">Trade date</label>
+                            <input asp-for="TradeInput.TradeDate" type="date" class="form-control form-control-sm" />
+                        </div>
+                        <div class="col-md-3">
+                            <label asp-for="TradeInput.Quantity" class="form-label small mb-1">Units *</label>
+                            <input asp-for="TradeInput.Quantity" id="tradeQty" type="number" step="any" min="0.00000001" required class="form-control form-control-sm text-end" placeholder="e.g. 500" />
+                        </div>
+                        <div class="col-md-3">
+                            <label asp-for="TradeInput.Brokerage" class="form-label small mb-1">Brokerage</label>
+                            <input asp-for="TradeInput.Brokerage" id="tradeBrok" type="number" step="0.01" min="0" class="form-control form-control-sm text-end" />
+                        </div>
+                        <div class="col-md-3">
+                            <label asp-for="TradeInput.Currency" class="form-label small mb-1">Currency *</label>
+                            <input asp-for="TradeInput.Currency" id="tradeCur" class="form-control form-control-sm text-uppercase" maxlength="3" required />
+                        </div>
+                        <div class="col-md-3">
+                            <label asp-for="TradeInput.ExchangeRate" class="form-label small mb-1">FX rate (trade per portfolio)</label>
+                            <input asp-for="TradeInput.ExchangeRate" id="tradeFx" type="number" step="any" min="0.000001" class="form-control form-control-sm text-end" />
+                        </div>
+                        <div class="col-md-8">
+                            <label asp-for="TradeInput.Comment" class="form-label small mb-1">Comment</label>
+                            <input asp-for="TradeInput.Comment" class="form-control form-control-sm" maxlength="500" />
+                        </div>
+                        <div class="col-md-4 text-end">
+                            <button type="submit" class="btn btn-primary w-100">Save @(line.IsDeposit ? "sale" : "purchase") and match</button>
+                        </div>
+                        <div class="col-12">
+                            <div id="impliedPriceBox" class="alert alert-info py-1 px-2 small mb-0 d-none"
+                                 data-bank="@Math.Abs(line.Amount).ToString(System.Globalization.CultureInfo.InvariantCulture)"
+                                 data-sell="@(line.IsDeposit ? "1" : "0")">
+                            </div>
+                        </div>
+                    </form>
+                }
+            </div>
+        </div>
+    </div>
 </div>
 
 @section Scripts {
@@ -259,14 +338,60 @@
         (() => {
             // The tax box shows the tax the code's rate gives, as a hint; typing a figure overrides it
             const code = document.getElementById('allocTaxCode'), tax = document.getElementById('allocTax');
-            if (!code || !tax)
-                return;
-            const hint = () => {
-                const rate = parseFloat(code.selectedOptions[0]?.dataset.rate), gross = parseFloat(tax.dataset.gross);
-                tax.placeholder = rate > 0 ? (Math.round(gross * rate / (100 + rate) * 100) / 100).toFixed(2) : '';
-            };
-            code.addEventListener('change', hint);
-            hint();
+            if (code && tax) {
+                const hint = () => {
+                    const rate = parseFloat(code.selectedOptions[0]?.dataset.rate), gross = parseFloat(tax.dataset.gross);
+                    tax.placeholder = rate > 0 ? (Math.round(gross * rate / (100 + rate) * 100) / 100).toFixed(2) : '';
+                };
+                code.addEventListener('change', hint);
+                hint();
+            }
+
+            // Live implied unit price preview on the New Trade section
+            const box = document.getElementById('impliedPriceBox');
+            const qty = document.getElementById('tradeQty');
+            const brok = document.getElementById('tradeBrok');
+            const fx = document.getElementById('tradeFx');
+            const cur = document.getElementById('tradeCur');
+            if (box && qty && brok && fx) {
+                const bank = parseFloat(box.dataset.bank || '0');
+                const isSell = box.dataset.sell === '1';
+                const update = () => {
+                    const q = parseFloat(qty.value);
+                    const b = parseFloat(brok.value) || 0;
+                    const r = parseFloat(fx.value) || 1;
+                    if (q > 0 && r > 0 && bank > 0) {
+                        const tradeTotal = bank * r;
+                        const val = isSell ? tradeTotal + b : tradeTotal - b;
+                        if (val > 0) {
+                            const price = (val / q).toFixed(4);
+                            box.textContent = `Implied unit price (excl. brokerage): ${(cur?.value || 'AUD').toUpperCase()} ${price} — settlement total ${bank.toFixed(2)}`;
+                            box.classList.remove('d-none');
+                            return;
+                        }
+                    }
+                    box.classList.add('d-none');
+                };
+                [qty, brok, fx, cur].forEach(el => el && el.addEventListener('input', update));
+                update();
+            }
+
+            // 1-click 30% franking helper on New Payout
+            const btnF = document.getElementById('btnFranking30');
+            if (btnF) {
+                btnF.addEventListener('click', () => {
+                    const total = document.querySelector('[name="PayoutInput.Total"]');
+                    const franked = document.querySelector('[name="PayoutInput.Franked"]');
+                    const unfranked = document.querySelector('[name="PayoutInput.Unfranked"]');
+                    const credit = document.querySelector('[name="PayoutInput.FrankingCredit"]');
+                    const amt = parseFloat(total?.value || '0');
+                    if (amt > 0 && franked && credit) {
+                        franked.value = amt.toFixed(2);
+                        if (unfranked) unfranked.value = '0.00';
+                        credit.value = ((amt * 3) / 7).toFixed(2);
+                    }
+                });
+            }
         })();
     </script>
 }

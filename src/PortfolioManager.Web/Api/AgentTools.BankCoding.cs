@@ -1,0 +1,342 @@
+using PortfolioManager.Core.Accounting;
+using PortfolioManager.Core.SalesTax;
+
+namespace PortfolioManager.Web.Api;
+
+/// <summary>
+/// MCP & REST API tools for bank rules v2 (portfolio + practice rules, diagnostics, live tester, preview/apply),
+/// preview-first bulk bank coding, recording trades directly from bank lines, and 1-click batch undo.
+/// </summary>
+public sealed partial class AgentTools
+{
+    private static List<AgentTool> BuildBankCoding() =>
+    [
+        new("list_allocation_rules", "List allocation rules",
+            "Portfolio and shared practice bank allocation rules, with problem diagnostics (missing accounts, conflicts, duplicates, overrides) and hit counts.",
+            false, new ToolSchema().Portfolio().Build(),
+            ListAllocationRules),
+
+        new("test_allocation_rules", "Test which allocation rule would fire",
+            "Evaluates every portfolio and practice rule against a sample bank narration, amount and direction, returning the winning rule and pass/fail reasons for all rules.",
+            false, new ToolSchema().Portfolio()
+                .String("description", "Sample bank statement narration", required: true)
+                .Number("amount", "Transaction amount (positive number)", required: true)
+                .String("direction", "Deposit or Withdrawal", required: true, choices: ["Deposit", "Withdrawal"]).Build(),
+            TestAllocationRules),
+
+        new("preview_allocation_rules", "Preview allocation rule matches",
+            "Dry-run preview showing every unallocated bank transaction that active portfolio and practice rules would allocate, without saving any changes.",
+            false, new ToolSchema().Portfolio().Build(),
+            PreviewAllocationRules),
+
+        new("save_allocation_rule", "Add or change an allocation rule",
+            "Adds or updates a portfolio (or shared practice) bank allocation rule with multi-word include (AND), exclusion (NOT) words, direction, optional amount range, tax code and active flag.",
+            true, new ToolSchema().Portfolio()
+                .Int("ruleId", "Existing rule to change (omit to add a new rule)")
+                .String("contains", "Primary phrase to look for", required: true)
+                .String("containsAll", "Additional required words/phrases, comma-separated (up to 4 more)")
+                .String("notContains", "Excluded words/phrases, comma-separated (up to 5)")
+                .String("direction", "Any, Deposit or Withdrawal (default Any)", choices: ["Any", "Deposit", "Withdrawal"])
+                .Int("accountId", "Target ledger account, from list_ledger_accounts", required: true)
+                .Int("taxCodeId", "Optional tax code, from list_tax_codes")
+                .String("description", "Optional description override on allocations")
+                .Number("amountMin", "Optional minimum absolute amount")
+                .Number("amountMax", "Optional maximum absolute amount")
+                .Int("sortOrder", "Priority order (lower runs first)")
+                .Bool("isActive", "Whether the rule is active (default true)")
+                .Bool("isPractice", "Save to your shared Practice rules library instead of only this portfolio (default false)").Build(),
+            SaveAllocationRule),
+
+        new("apply_allocation_rules", "Apply allocation rules",
+            "Allocates every unallocated bank line matched by active portfolio and practice rules in one undoable batch. Returns batchKey for undo_batch.",
+            true, new ToolSchema().Portfolio().Build(),
+            ApplyAllocationRules),
+
+        new("allocate_bank_transactions_bulk", "Bulk allocate bank transactions",
+            "Allocates multiple unallocated bank lines in one undoable batch. Set preview true to check the lines and target accounts first without saving.",
+            true, new ToolSchema().Portfolio()
+                .Bool("preview", "Preview what would be allocated without saving (default false)")
+                .Array("items", "Bank lines to allocate", new ToolSchema()
+                    .Int("lineId", "Unallocated line id, from list_unallocated", required: true)
+                    .Int("accountId", "Target ledger account, from list_ledger_accounts", required: true)
+                    .Int("taxCodeId", "Optional tax code, from list_tax_codes")
+                    .String("description", "Optional description override")
+                    .Number("tax", "Optional explicit tax amount in cents"), required: true).Build(),
+            AllocateBankBulk),
+
+        new("add_trade_from_bank_transaction", "Record a share trade from a bank transaction",
+            "Records a Buy (for a withdrawal) or Sell (for a deposit) directly from an unallocated bank line, working out the unit price from units and brokerage, and matches them through Trade Clearing in one step.",
+            true, new ToolSchema().Portfolio()
+                .Int("lineId", "Unallocated line id, from list_unallocated", required: true)
+                .String("market", "Stock exchange, e.g. ASX (default ASX)")
+                .String("code", "Stock code, e.g. BHP", required: true)
+                .String("name", "Security name (optional)")
+                .Number("quantity", "Number of units", required: true)
+                .Number("brokerage", "Brokerage in the trade currency (default 0)")
+                .String("currency", "Three-letter trade currency (default AUD)")
+                .Number("exchangeRate", "Units of trade currency per portfolio currency (default 1)")
+                .Date("tradeDate", "Trade date (default: the bank line's date)")
+                .String("comment", "Note to keep with the trade").Build(),
+            AddTradeFromBank),
+
+        new("list_undo_batches", "List recent coding and rule batches",
+            "Recent bank allocation and rule change batches (from both the web site and MCP), with each batchKey for undo_batch.",
+            false, new ToolSchema().Portfolio()
+                .Int("limit", "Most batches to return (default 20, max 100)").Build(),
+            async c => await c.Service<BankUndoService>().GetRecentBatchesAsync(c.PortfolioId, Math.Clamp(c.Int("limit") ?? 20, 1, 100))),
+
+        new("undo_batch", "Undo a bank coding or rule batch",
+            "Safely undoes a bank allocation or rule batch by batchKey, restoring bank lines back to Unallocated. Lines that were changed since the batch, ticked on a bank reconciliation, or fall in a locked period are skipped.",
+            true, new ToolSchema().Portfolio()
+                .String("batchKey", "Batch key from list_undo_batches, allocate_bank_transaction, allocate_bank_transactions_bulk or apply_allocation_rules", required: true).Build(),
+            UndoBatch),
+    ];
+
+    private static async Task<object?> ListAllocationRules(AgentCall c)
+    {
+        var rules = await c.Service<AllocationRuleService>().GetEffectiveAsync(c.PortfolioId, c.Caller.UserId);
+        var validAccounts = (await c.Service<ChartOfAccountsService>().GetJournalAccountsAsync(c.PortfolioId))
+            .Where(a => !a.DisplayName.Contains(BankImportService.SuspenseAccountName))
+            .Select(a => a.AccountId)
+            .ToHashSet();
+        var diag = AllocationRuleDiagnostics.Inspect(rules, validAccounts);
+        return rules.Select(r =>
+        {
+            var d = diag.GetValueOrDefault((r.IsPractice, r.RuleId));
+            return new
+            {
+                r.RuleId,
+                Scope = r.IsPractice ? "Practice" : "Portfolio",
+                r.SortOrder,
+                r.IsActive,
+                r.Contains,
+                r.ContainsAll,
+                r.NotContains,
+                r.Direction,
+                r.AccountId,
+                r.AccountName,
+                r.TaxCodeId,
+                r.TaxCode,
+                r.AmountMin,
+                r.AmountMax,
+                r.Description,
+                r.HitCount,
+                r.LastUsed,
+                ProblemLevel = d?.Level ?? 0,
+                Problems = d?.Messages ?? [],
+            };
+        }).ToList();
+    }
+
+    private static async Task<object?> TestAllocationRules(AgentCall c)
+    {
+        var desc = c.String("description") ?? throw new AgentToolException(400, "description is required.");
+        var amt = c.Decimal("amount") ?? throw new AgentToolException(400, "amount is required.");
+        var dir = c.String("direction") ?? RuleDirection.Withdrawal;
+        var signed = string.Equals(dir, RuleDirection.Deposit, StringComparison.OrdinalIgnoreCase) ? Math.Abs(amt) : -Math.Abs(amt);
+        var sample = new UnallocatedLine(0, DateOnly.FromDateTime(DateTime.Today), desc, signed);
+        var rules = await c.Service<AllocationRuleService>().GetEffectiveAsync(c.PortfolioId, c.Caller.UserId);
+        var res = AllocationRule.Evaluate(rules, sample);
+        return new
+        {
+            Winner = res.Winner is { } w
+                ? new { w.RuleId, Scope = w.IsPractice ? "Practice" : "Portfolio", w.Contains, w.AccountId, w.AccountName, w.TaxCode }
+                : null,
+            Evaluations = res.Evaluations.Select(e => new
+            {
+                e.Rule.RuleId,
+                Scope = e.Rule.IsPractice ? "Practice" : "Portfolio",
+                e.Rule.Contains,
+                e.Rule.AccountName,
+                e.Matched,
+                e.IsWinner,
+                e.Status,
+            }).ToList(),
+        };
+    }
+
+    private static async Task<object?> PreviewAllocationRules(AgentCall c)
+    {
+        var matches = await c.Service<AllocationRuleService>().PreviewApplyAsync(c.PortfolioId, c.Caller.UserId);
+        return new
+        {
+            MatchCount = matches.Count,
+            Matches = matches.Select(m => new
+            {
+                m.Line.LineId,
+                m.Line.Date,
+                m.Line.Description,
+                m.Line.Amount,
+                RuleId = m.Rule.RuleId,
+                RuleScope = m.Rule.IsPractice ? "Practice" : "Portfolio",
+                RuleContains = m.Rule.Contains,
+                m.Rule.AccountId,
+                m.Rule.AccountName,
+                m.Rule.TaxCode,
+            }).ToList(),
+        };
+    }
+
+    private static async Task<object?> SaveAllocationRule(AgentCall c)
+    {
+        var isPractice = c.Bool("isPractice", false);
+        var accountId = c.RequiredInt("accountId");
+        var input = new AllocationRuleInput
+        {
+            RuleId = c.Int("ruleId"),
+            Contains = c.String("contains") ?? throw new AgentToolException(400, "contains is required."),
+            ContainsAll = c.String("containsAll"),
+            NotContains = c.String("notContains"),
+            Direction = c.String("direction") ?? RuleDirection.Any,
+            AccountId = accountId,
+            TaxCodeId = c.Int("taxCodeId"),
+            Description = c.String("description"),
+            AmountMin = c.Decimal("amountMin"),
+            AmountMax = c.Decimal("amountMax"),
+            SortOrder = c.Int("sortOrder"),
+            IsActive = c.Bool("isActive", true),
+            IsPractice = isPractice,
+        };
+
+        var svc = c.Service<AllocationRuleService>();
+        if (isPractice)
+        {
+            var acct = (await c.Service<ChartOfAccountsService>().GetJournalAccountsAsync(c.PortfolioId))
+                .FirstOrDefault(a => a.AccountId == accountId)
+                ?? throw new AgentToolException(400, "Choose an account from list_ledger_accounts.");
+            var num = AllocationRuleService.TryParseAccountNumber(acct.DisplayName)
+                ?? throw new AgentToolException(400, "That account doesn't have an account number for a practice rule.");
+            var acctName = acct.DisplayName.Contains(" - ") ? acct.DisplayName[(acct.DisplayName.IndexOf(" - ") + 3)..] : acct.DisplayName;
+            string? taxCode = null;
+            if (input.TaxCodeId is { } tid)
+                taxCode = (await c.Service<SalesTaxService>().GetActiveCodesAsync(c.PortfolioId)).FirstOrDefault(t => t.TaxCodeId == tid)?.Code;
+            var pr = await svc.SavePracticeRuleAsync(c.Caller.UserId, input, num, acctName, taxCode);
+            if (!pr.Ok)
+                throw new AgentToolException(400, pr.Error!);
+            return new { Message = "Practice rule saved.", RuleId = pr.Id, Scope = "Practice" };
+        }
+
+        var res = await svc.SaveAsync(c.PortfolioId, input, actorUserId: c.Caller.UserId, source: "MCP");
+        if (!res.Ok)
+            throw new AgentToolException(400, res.Error!);
+        return new { Message = "Rule saved.", RuleId = res.Id, Scope = "Portfolio" };
+    }
+
+    private static async Task<object?> ApplyAllocationRules(AgentCall c)
+    {
+        var applied = await c.Service<AllocationRuleService>().ApplyAsync(c.PortfolioId,
+            ownerLoginId: c.Caller.UserId, actorUserId: c.Caller.UserId, source: "MCP");
+        return new
+        {
+            Message = $"Allocated {applied.Allocated} transaction{(applied.Allocated == 1 ? "" : "s")}"
+                + (applied.Skipped > 0 ? $" ({applied.Skipped} skipped)." : "."),
+            applied.Allocated,
+            applied.Skipped,
+            applied.BatchKey,
+            applied.Errors,
+        };
+    }
+
+    private sealed class BulkAllocateRequest
+    {
+        public List<BulkItemDto> Items { get; set; } = [];
+    }
+
+    private sealed class BulkItemDto
+    {
+        public int? LineId { get; set; }
+        public int? AccountId { get; set; }
+        public int? TaxCodeId { get; set; }
+        public string? Description { get; set; }
+        public decimal? Tax { get; set; }
+    }
+
+    private static async Task<object?> AllocateBankBulk(AgentCall c)
+    {
+        var req = c.Bind<BulkAllocateRequest>();
+        if (req.Items.Count == 0)
+            throw new AgentToolException(400, "Send at least one item to allocate.");
+        if (req.Items.Count > MaxImportLines)
+            throw new AgentToolException(400, $"Send at most {MaxImportLines} items at a time.");
+
+        var items = new List<BulkAllocationItem>(req.Items.Count);
+        foreach (var it in req.Items)
+        {
+            if (it.LineId is not { } lid || it.AccountId is not { } aid)
+                throw new AgentToolException(400, "Every item needs lineId and accountId.");
+            items.Add(new BulkAllocationItem(lid, aid, it.Description, it.TaxCodeId, it.Tax));
+        }
+
+        if (c.Bool("preview", false))
+        {
+            var unallocated = (await c.Service<BankImportService>().GetUnallocatedAsync(c.PortfolioId)).ToDictionary(l => l.LineId);
+            var accounts = (await c.Service<ChartOfAccountsService>().GetJournalAccountsAsync(c.PortfolioId)).ToDictionary(a => a.AccountId);
+            return new
+            {
+                Preview = true,
+                Count = items.Count,
+                Items = items.Select(i => new
+                {
+                    i.LineId,
+                    Found = unallocated.ContainsKey(i.LineId),
+                    Date = unallocated.TryGetValue(i.LineId, out var ul) ? (DateOnly?)ul.Date : null,
+                    LineDescription = ul?.Description,
+                    Amount = ul?.Amount,
+                    i.AccountId,
+                    AccountName = accounts.TryGetValue(i.AccountId, out var ac) ? ac.DisplayName : "(not found)",
+                    i.TaxCodeId,
+                    i.Description,
+                }).ToList(),
+            };
+        }
+
+        var res = await c.Service<BankImportService>().AllocateBulkAsync(c.PortfolioId, items, actorUserId: c.Caller.UserId, source: "MCP");
+        return new
+        {
+            Message = $"Allocated {res.Allocated} transaction{(res.Allocated == 1 ? "" : "s")}"
+                + (res.Skipped > 0 ? $" ({res.Skipped} skipped)." : "."),
+            res.Allocated,
+            res.Skipped,
+            res.BatchKey,
+            res.Errors,
+        };
+    }
+
+    private static async Task<object?> AddTradeFromBank(AgentCall c)
+    {
+        var lineId = c.RequiredInt("lineId");
+        var input = new BankTradeInput
+        {
+            Market = c.String("market") ?? "ASX",
+            Code = c.String("code") ?? throw new AgentToolException(400, "code is required."),
+            Name = c.String("name"),
+            Quantity = c.Decimal("quantity") ?? throw new AgentToolException(400, "quantity is required."),
+            Brokerage = c.Decimal("brokerage") ?? 0m,
+            Currency = c.String("currency") ?? "AUD",
+            ExchangeRate = c.Decimal("exchangeRate") ?? 1m,
+            TradeDate = c.Date("tradeDate"),
+            Comment = c.String("comment"),
+        };
+
+        var (result, tradeId) = await c.Service<BankImportService>()
+            .AddTradeAndMatchAsync(c.PortfolioId, lineId, input, DateOnly.FromDateTime(DateTime.Today));
+        if (!result.Ok)
+            throw new AgentToolException(400, result.Error!);
+        return new { Message = "Trade recorded and matched to the bank line.", TradeId = tradeId, result.JournalId };
+    }
+
+    private static async Task<object?> UndoBatch(AgentCall c)
+    {
+        var key = c.String("batchKey") ?? throw new AgentToolException(400, "batchKey is required.");
+        var res = await c.Service<BankUndoService>().UndoBatchAsync(c.PortfolioId, key);
+        if (!res.Ok)
+            throw new AgentToolException(400, res.Error!);
+        return new
+        {
+            Message = res.SummaryMessage,
+            res.BatchKey,
+            res.Restored,
+            res.Skipped,
+        };
+    }
+}

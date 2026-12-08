@@ -107,6 +107,7 @@ builder.Services.AddScoped<LedgerReportService>();
 builder.Services.AddScoped<RealisedGainService>();
 builder.Services.AddScoped<DoubleEntryConversionService>();
 builder.Services.AddScoped<BankImportService>();
+builder.Services.AddScoped<BankUndoService>();
 builder.Services.AddHttpClient<PortfolioManager.Core.BankFeeds.RedbarkApiClient>(client =>
 {
     client.BaseAddress = new Uri(builder.Configuration["Redbark:BaseUrl"] ?? PortfolioManager.Core.BankFeeds.RedbarkApiClient.DefaultBaseAddress.ToString());

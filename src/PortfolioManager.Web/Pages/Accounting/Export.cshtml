@@ -2,12 +2,13 @@
 @model ExportModel
 @using PortfolioManager.Core.Exports
 @{
-    ViewData["Title"] = "Export to Xero or MYOB";
+    ViewData["Title"] = "Export to Xero, MYOB or HandiLedger";
     var isXero = Model.System == ExportSystems.Xero;
+    var isHandi = Model.System == ExportSystems.HandiLedger;
 }
 
 <div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom">
-    <h1 class="h2 mb-0">Export to Xero or MYOB</h1>
+    <h1 class="h2 mb-0">Export to Xero, MYOB or HandiLedger</h1>
 </div>
 
 @if (Model.Portfolio is null)
@@ -30,13 +31,19 @@
             @if (isXero)
             {
                 <text>A CSV for Xero's <strong>Accounting, Manual journals, Import</strong>. Each journal's lines share a narration and date, debits are positive and credits negative.
-                    Journals arrive in Xero as drafts for you to check and post.</text>
+                    Journals arrive in Xero as drafts for you to check and post.
+                    GST goes across as its own lines to the account you map the GST control account to, so Xero doesn't add it again.</text>
+            }
+            else if (isHandi)
+            {
+                <text>A 12-column double-entry CSV for <strong>HandiLedger</strong> (<code>Date, TxNum, 0, 0, Acct4, Description, Debit, Credit, Tax, TaxCode, Type, Y</code>).
+                    Account codes use HandiLedger's 4-digit format, and GST on journal exports goes in the tax column with <code>INP</code> / <code>GST</code> tax codes so debits and credits stay balanced.</text>
             }
             else
             {
-                <text>A tab-delimited file for MYOB AccountRight's <strong>File, Import Data, General Journal Entries</strong>. Match the fields to the file's headings when MYOB asks.</text>
+                <text>A tab-delimited file for MYOB AccountRight's <strong>File, Import Data, General Journal Entries</strong>. Match the fields to the file's headings when MYOB asks.
+                    GST goes across as its own lines to the account you map the GST control account to, so MYOB doesn't add it again.</text>
             }
-            GST goes across as its own lines to the account you map the GST control account to, so @(isXero ? "Xero" : "MYOB") doesn't add it again.
         </p>
         <form method="get" class="row g-2 align-items-end">
             <input type="hidden" asp-for="System" />
@@ -56,6 +63,39 @@
     </div>
 </div>
 
+@if (isHandi && Model.HandiSummary is { } hl)
+{
+    <div class="card shadow-sm mb-4">
+        <div class="card-body">
+            <h2 class="h5">HandiLedger export summary</h2>
+            <div class="row g-2 small mb-2">
+                <div class="col-6 col-md-3"><span class="text-muted d-block">Journals / lines</span><strong>@hl.JournalCount</strong> (@hl.LineCount lines)</div>
+                <div class="col-6 col-md-3"><span class="text-muted d-block">Total debits</span><strong>@hl.TotalDebits.ToString("C")</strong></div>
+                <div class="col-6 col-md-3"><span class="text-muted d-block">Total credits</span><strong>@hl.TotalCredits.ToString("C")</strong></div>
+                <div class="col-6 col-md-3"><span class="text-muted d-block">GST (INP / GST)</span><strong>@hl.TotalGstPaid.ToString("C")</strong> / <strong>@hl.TotalGstCollected.ToString("C")</strong></div>
+            </div>
+            @if (hl.UnallocatedInPeriod > 0)
+            {
+                <div class="alert alert-warning py-2 small mb-2">
+                    <i class="bi bi-exclamation-triangle me-1"></i>
+                    <strong>@hl.UnallocatedInPeriod</strong> unallocated bank transaction@(hl.UnallocatedInPeriod == 1 ? "" : "s") fall in this date range.
+                    <a asp-page="/Accounting/Unallocated">Allocate them first</a> so Bank Import Suspense clears before exporting.
+                </div>
+            }
+            @if (hl.TruncatedCodes.Count > 0)
+            {
+                <div class="alert alert-info py-2 small mb-0">
+                    <i class="bi bi-info-circle me-1"></i>
+                    HandiLedger uses 4-digit account codes, so these codes are trimmed to 4 characters: <code>@string.Join(", ", hl.TruncatedCodes)</code>.
+                    Map a 4-digit HandiLedger code below if you want a different code.
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@if (!isHandi)
+{
 <div class="card shadow-sm mb-4">
     <div class="card-body">
         <h2 class="h5">Send straight to @Model.System</h2>
@@ -116,6 +156,7 @@
         }
     </div>
 </div>
+}
 
 <form method="post" asp-page-handler="Map">
     <input type="hidden" asp-for="System" />
@@ -128,7 +169,7 @@
             <button type="submit" class="btn btn-sm btn-success">Save codes</button>
         </div>
         <div class="card-body pb-0"><p class="small text-muted">Blank: the account goes out under its number here. Several accounts can share one code; their amounts are added together.
-            Tax: @(isXero ? "the Xero tax rate name, such as BAS Excluded or GST Free Income" : "the MYOB tax code, such as N-T or FRE") (blank: @ExportSystems.DefaultTax(Model.System)).</p></div>
+            Tax: @(isXero ? "the Xero tax rate name, such as BAS Excluded or GST Free Income" : isHandi ? "the HandiLedger tax code override (INP or GST; blank uses INP on debits and GST on credits when taxed)" : "the MYOB tax code, such as N-T or FRE") (blank: @(ExportSystems.DefaultTax(Model.System) is { Length: > 0 } defTax ? defTax : "none")).</p></div>
         <div class="table-responsive">
             <table class="table table-sm align-middle mb-0">
                 <thead class="table-light"><tr><th>Account here</th><th>Type</th><th style="width: 12rem">@Model.System code</th><th style="width: 14rem">Tax</th></tr></thead>

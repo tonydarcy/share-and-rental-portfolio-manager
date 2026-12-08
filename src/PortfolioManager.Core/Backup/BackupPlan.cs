@@ -149,6 +149,8 @@ public static class BackupPlan
         Owned("tblSaleParcelAllocation") with { Ids = Ids(("iSellTradeID", Trades), ("iBuyTradeID", Trades)) },
         Owned("tblSaleParcelChoice") with { Ids = Ids(("iSellTradeID", Trades)) },
         Owned("tblCGTParcelMatching", "iParcelID") with { Ids = Ids(("iBuyTradeID", Trades), ("iSellTradeID", Trades)) },
+        Owned("tblCgtSettings"),
+        Owned("tblTransitionalValuations", "iValuationID") with { SiteRowKey = ["strStockExchangeCode", "strStockCode", "dtmValuationDate"] },
         Owned("tblSharePrice", "iSharePriceId"),
         Owned("tblSharePriceCache") with { Ids = Ids(("iSharePriceId", "tblSharePrice")) },
         new("tblShareDetails")
@@ -246,6 +248,7 @@ public static class BackupPlan
         Owned("tblSalesTaxSetup") with { Ids = Ids(("iControlAccountID", Accounts)) },
         Owned("tblBasSettings"),
         Owned("tblBasLabels"),
+        Owned("tblBasSnapshots", "iSnapshotID"),
         Owned("tblInvoiceSettings"),
 
         // Rental properties
@@ -311,6 +314,10 @@ public static class BackupPlan
         ["tblAnnouncedSplits"] = "site-wide feed",
         ["tblMarketIndexHistory"] = "site-wide prices",
         ["tblShareGroups"] = "site-wide index lists",
+        ["tblCpiIndex"] = "site-wide ABS CPI reference table seeded by migration",
+        ["tblPracticeAllocationRule"] = "a login's shared practice rules library across portfolios",
+        ["tblBankUndoBatch"] = "audit/undo history of one site",
+        ["tblBankUndoItem"] = "audit/undo history of one site",
         ["tblProfitSummary"] = "old working table",
     };
 

@@ -244,4 +244,116 @@ public sealed class ActivityStatementService(IDbConnectionFactory db, SalesTaxSe
                            && !r.Name.Contains("unrealised", StringComparison.OrdinalIgnoreCase)
                            && !r.Name.Contains("revaluation", StringComparison.OrdinalIgnoreCase))
             .Sum(r => r.Amount);
+
+    /// <summary>Saved BAS snapshots for the portfolio (2026-12-08-02-bas-snapshots.sql).</summary>
+    public async Task<IReadOnlyList<BasSnapshot>> GetSnapshotsAsync(int portfolioId)
+    {
+        await using var con = db.Create();
+        try
+        {
+            var rows = await con.QueryAsync("uspGetBasSnapshots", new { iUserID = portfolioId }, commandType: CommandType.StoredProcedure);
+            return MapSnapshots(rows.Cast<IDictionary<string, object?>>());
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 208 or 2812)
+        {
+            return [];
+        }
+    }
+
+    public static IReadOnlyList<BasSnapshot> MapSnapshots(IEnumerable<IDictionary<string, object?>> rows) =>
+        rows.Select(r => new BasSnapshot(
+                Db.Int(r, "iSnapshotID") ?? 0,
+                Db.Date(r, "dtmPeriodFrom") ?? default,
+                Db.Date(r, "dtmPeriodTo") ?? default,
+                Db.Int(r, "iRevision") ?? 1,
+                Db.Str(r, "strDocumentId") is { Length: > 0 } d ? d : null,
+                Db.Bool(r, "bCashBasis") ?? false,
+                Db.Dec(r, "dblG1") ?? 0,
+                Db.Dec(r, "dbl1A") ?? 0,
+                Db.Dec(r, "dbl1B") ?? 0,
+                Db.Dec(r, "dblW1") ?? 0,
+                Db.Dec(r, "dblW2") ?? 0,
+                Db.Dec(r, "dblW5") ?? 0,
+                Db.Dec(r, "dbl5A") ?? 0,
+                Db.Dec(r, "dbl7D") ?? 0,
+                Db.Dec(r, "dbl8A") ?? 0,
+                Db.Dec(r, "dbl8B") ?? 0,
+                Db.Dec(r, "dbl9") ?? 0,
+                Db.Str(r, "strLabelsJson") is { Length: > 0 } j ? j : "{}",
+                Db.Str(r, "strNotes") is { Length: > 0 } n ? n : null,
+                Db.Str(r, "strSavedBy") is { Length: > 0 } by ? by : null,
+                Db.Timestamp(r, "dtmSavedDate") ?? default))
+            .Where(s => s.SnapshotId > 0)
+            .ToList();
+
+    public async Task<ProcResult> SaveSnapshotAsync(
+        int portfolioId,
+        DateOnly from,
+        DateOnly to,
+        bool cashBasis,
+        ActivityStatement statement,
+        string? documentId,
+        string? notes,
+        string? savedBy)
+    {
+        await using var con = db.Create();
+        try
+        {
+            var row = await con.QuerySingleOrDefaultAsync<(string? Result, int? SnapshotId, int? Revision)>(
+                "uspSaveBasSnapshot",
+                SnapshotParameters(portfolioId, from, to, cashBasis, statement, documentId, notes, savedBy),
+                commandType: CommandType.StoredProcedure);
+            return ProcResult.From(row.Result, "Success", row.SnapshotId);
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 208 or 2812)
+        {
+            return ProcResult.Failed("Run database migration 2026-12-08-02-bas-snapshots.sql before saving BAS snapshots.");
+        }
+    }
+
+    public static object SnapshotParameters(
+        int portfolioId,
+        DateOnly from,
+        DateOnly to,
+        bool cashBasis,
+        ActivityStatement statement,
+        string? documentId,
+        string? notes,
+        string? savedBy) => new
+    {
+        iUserID = portfolioId,
+        dtFrom = from.ToDateTime(TimeOnly.MinValue),
+        dtTo = to.ToDateTime(TimeOnly.MinValue),
+        strDocumentId = string.IsNullOrWhiteSpace(documentId) ? null : documentId.Trim(),
+        bCashBasis = cashBasis,
+        dblG1 = statement.Amount("G1") ?? 0m,
+        dbl1A = statement.Amount("1A") ?? 0m,
+        dbl1B = statement.Amount("1B") ?? 0m,
+        dblW1 = statement.Amount("W1") ?? 0m,
+        dblW2 = statement.Amount("W2") ?? 0m,
+        dblW5 = statement.Amount("W5") ?? 0m,
+        dbl5A = statement.Amount("5A") ?? 0m,
+        dbl7D = statement.Amount("7D") ?? 0m,
+        dbl8A = statement.Amount("8A") ?? 0m,
+        dbl8B = statement.Amount("8B") ?? 0m,
+        dbl9 = statement.Amount("9") ?? 0m,
+        strLabelsJson = BasComplianceChecker.LabelsToJson(statement),
+        strNotes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim(),
+        strSavedBy = string.IsNullOrWhiteSpace(savedBy) ? null : savedBy.Trim(),
+    };
+
+    public async Task<ProcResult> DeleteSnapshotAsync(int portfolioId, int snapshotId)
+    {
+        await using var con = db.Create();
+        try
+        {
+            var result = await con.ExecuteScalarAsync<string?>("uspDeleteBasSnapshot",
+                new { iUserID = portfolioId, iSnapshotID = snapshotId }, commandType: CommandType.StoredProcedure);
+            return ProcResult.From(result, "Success");
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 208 or 2812)
+        {
+            return ProcResult.Failed("Run database migration 2026-12-08-02-bas-snapshots.sql first.");
+        }
+    }
 }

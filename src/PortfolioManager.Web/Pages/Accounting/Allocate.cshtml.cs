@@ -37,6 +37,9 @@ public class AllocateModel(CurrentPortfolio current, BankImportService imports, 
     [BindProperty]
     public PayoutInput PayoutInput { get; set; } = new();
 
+    [BindProperty]
+    public BankTradeInput TradeInput { get; set; } = new();
+
     /// <summary>Also add an allocation rule sending lines containing RuleText to the account.</summary>
     [BindProperty]
     public bool MakeRule { get; set; }
@@ -52,29 +55,48 @@ public class AllocateModel(CurrentPortfolio current, BankImportService imports, 
     public string TaxName { get; private set; } = "Tax";
     public IReadOnlyList<MatchCandidate> Payouts { get; private set; } = [];
     public IReadOnlyList<MatchCandidate> Trades { get; private set; } = [];
+    public IReadOnlyList<(string Market, string Code, string Name)> KnownSecurities { get; private set; } = [];
     public IReadOnlyList<DepositMatch> InvoiceMatches { get; private set; } = [];
 
     /// <summary>Every invoice still owing, with the part of the deposit suggested for each (oldest first).</summary>
     public IReadOnlyList<InvoiceSummary> OpenInvoices { get; private set; } = [];
     public IReadOnlyDictionary<int, decimal> Suggested { get; private set; } = new Dictionary<int, decimal>();
 
-    /// <summary>Which section to open: account, payout, trade or new.</summary>
+    /// <summary>Which section to open: account, payout, trade, newtrade or new.</summary>
     public string Open { get; private set; } = "account";
 
-    public async Task<IActionResult> OnGetAsync(int id)
+    public async Task<IActionResult> OnGetAsync(int id, string? open = null)
     {
         if (await LoadAsync(id) is { } refusal)
             return refusal;
 
-        Description = Line!.Description;
+        var guessed = BankTradeCalculator.SuggestTicker(Line!.Description, KnownSecurities.Select(s => s.Code));
+        var guessedSec = guessed is not null ? KnownSecurities.FirstOrDefault(s => s.Code == guessed) : default;
+        var region = await current.GetRegionAsync();
+
+        Description = Line.Description;
         RuleText = AllocationRule.Suggest(Line.Description);
         PayoutInput = new PayoutInput
         {
             Date = Line.Date.ToDateTime(TimeOnly.MinValue),
             Total = Line.IsDeposit ? Line.Amount : 0,
-            StockExchangeCode = "ASX",
+            StockExchangeCode = !string.IsNullOrEmpty(guessedSec.Market) ? guessedSec.Market : "ASX",
+            StockCode = guessed ?? "",
+            Comment = Line.Description,
         };
-        Open = Payouts.Count > 0 ? "payout" : InvoiceMatches.Any(m => m.Exact) ? "invoice" : Trades.Count > 0 ? "trade" : "account";
+        TradeInput = new BankTradeInput
+        {
+            Market = !string.IsNullOrEmpty(guessedSec.Market) ? guessedSec.Market : "ASX",
+            Code = guessed ?? "",
+            Name = !string.IsNullOrEmpty(guessedSec.Name) ? guessedSec.Name : null,
+            Currency = region.Currency,
+            ExchangeRate = 1m,
+            TradeDate = Line.Date,
+            Comment = Line.Description,
+        };
+        Open = open is "account" or "payout" or "trade" or "invoice" or "split" or "new" or "newtrade"
+            ? open
+            : Payouts.Count > 0 ? "payout" : InvoiceMatches.Any(m => m.Exact) ? "invoice" : Trades.Count > 0 ? "trade" : "account";
         return Page();
     }
 
@@ -83,13 +105,15 @@ public class AllocateModel(CurrentPortfolio current, BankImportService imports, 
         if (await LoadAsync(id) is { } refusal)
             return refusal;
 
+        var userId = CurrentPortfolio.UserId(User);
         // The service checks the account is one of this portfolio's postable accounts and the line is its own
-        var result = await imports.AllocateToAccountAsync(Portfolio!.PortfolioId, id, AccountId, Description, TaxCodeId, TaxCodeId is null ? null : Tax);
+        var result = await imports.AllocateToAccountAsync(Portfolio!.PortfolioId, id, AccountId, Description, TaxCodeId, TaxCodeId is null ? null : Tax,
+            recordUndo: true, actorUserId: userId, source: "Web");
         var message = $"Assigned to {Accounts.FirstOrDefault(a => a.AccountId == AccountId)?.DisplayName}";
         message += TaxCodeId is { } codeId && TaxCodes.FirstOrDefault(c => c.TaxCodeId == codeId) is { } code ? $" with {TaxName} code {code.Code}." : ".";
         if (result.Ok && MakeRule && !string.IsNullOrWhiteSpace(RuleText))
         {
-            var rule = await rules.SaveAsync(Portfolio.PortfolioId, new AllocationRuleInput { Contains = RuleText, AccountId = AccountId, TaxCodeId = TaxCodeId });
+            var rule = await rules.SaveAsync(Portfolio.PortfolioId, new AllocationRuleInput { Contains = RuleText, AccountId = AccountId, TaxCodeId = TaxCodeId }, actorUserId: userId);
             message += rule.Ok
                 ? $" Lines containing \"{RuleText.Trim()}\" will go there from now on."
                 : $" The rule wasn't added: {rule.Error}";
@@ -166,11 +190,32 @@ public class AllocateModel(CurrentPortfolio current, BankImportService imports, 
         return Done(result, "new", $"Recorded the {PayoutInput.StockCode.Trim().ToUpperInvariant()} payout of {Line.Amount:C} and matched it.");
     }
 
+    public async Task<IActionResult> OnPostNewTradeAsync(int id)
+    {
+        if (await LoadAsync(id) is { } refusal)
+            return refusal;
+
+        AllocationResult result;
+        try
+        {
+            (result, _) = await imports.AddTradeAndMatchAsync(Portfolio!.PortfolioId, id, TradeInput, DateOnly.FromDateTime(DateTime.Today));
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Recording a trade for imported line {LineId} failed for portfolio {PortfolioId}", id, Portfolio!.PortfolioId);
+            result = new AllocationResult(LockedPeriodService.IsLockError(ex) ? LockedPeriodFilter.Message(ex) : ex.Message);
+        }
+        var kind = Line!.IsDeposit ? "sale" : "purchase";
+        return Done(result, "newtrade", $"Recorded the {TradeInput.Code.Trim().ToUpperInvariant()} {kind} of {Math.Abs(Line.Amount):C} and matched it.");
+    }
+
     private IActionResult Done(AllocationResult result, string section, string message)
     {
         if (result.Ok)
         {
             TempData["Message"] = message;
+            if (result.BatchKey is { Length: > 0 } key)
+                TempData["UndoBatchKey"] = key;
             return RedirectToPage("/Accounting/Unallocated");
         }
         ModelState.AddModelError(string.Empty, result.Error!);
@@ -200,6 +245,7 @@ public class AllocateModel(CurrentPortfolio current, BankImportService imports, 
         }
         Payouts = await imports.GetPayoutMatchesAsync(Portfolio.PortfolioId, id);
         Trades = await imports.GetTradeMatchesAsync(Portfolio.PortfolioId, id);
+        KnownSecurities = await imports.GetKnownSecuritiesAsync(Portfolio.PortfolioId);
         if (Line.IsDeposit)
         {
             InvoiceMatches = await invoiceExtras.GetDepositMatchesAsync(Portfolio.PortfolioId, Line.Amount);

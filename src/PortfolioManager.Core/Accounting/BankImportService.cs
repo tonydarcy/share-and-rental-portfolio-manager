@@ -4,6 +4,7 @@ using Dapper;
 using PortfolioManager.Core.Data;
 using PortfolioManager.Core.SalesTax;
 using PortfolioManager.Core.Payouts;
+using PortfolioManager.Core.Trades;
 
 namespace PortfolioManager.Core.Accounting;
 
@@ -27,17 +28,21 @@ public sealed record MatchCandidate(int Id, DateOnly Date, string Description, d
 public sealed record ImportResult(int Imported, string BatchId);
 
 /// <summary>The outcome of an allocation: null when it worked, otherwise why not.</summary>
-public sealed record AllocationResult(string? Error)
+public sealed record AllocationResult(string? Error, int? JournalId = null, string? BatchKey = null)
 {
     public bool Ok => Error is null;
     public static readonly AllocationResult Success = new((string?)null);
 }
 
+public sealed record BulkAllocationItem(int LineId, int AccountId, string? Description = null, int? TaxCodeId = null, decimal? Tax = null);
+
+public sealed record BulkAllocationResult(int Allocated, int Skipped, IReadOnlyList<string> Errors, string? BatchKey = null);
+
 /// <summary>
 /// Bank statement import, import history and allocation of imported lines
 /// (ImportBankStatement.aspx, ImportHistory.aspx, Unallocated.aspx).
 /// </summary>
-public sealed class BankImportService(IDbConnectionFactory db, ChartOfAccountsService accounts, SalesTaxService salesTax)
+public sealed class BankImportService(IDbConnectionFactory db, ChartOfAccountsService accounts, SalesTaxService salesTax, BankUndoService? undo = null)
 {
     public const string SuspenseAccountName = "Bank Import Suspense";
 
@@ -208,7 +213,7 @@ public sealed class BankImportService(IDbConnectionFactory db, ChartOfAccountsSe
     /// worked out from the code's rate unless <paramref name="tax"/> is given.
     /// </summary>
     public async Task<AllocationResult> AllocateToAccountAsync(int portfolioId, int lineId, int accountId, string? description,
-        int? taxCodeId = null, decimal? tax = null)
+        int? taxCodeId = null, decimal? tax = null, bool recordUndo = false, int? actorUserId = null, string source = "Web")
     {
         if ((await accounts.GetJournalAccountsAsync(portfolioId)).All(a => a.AccountId != accountId))
             return new AllocationResult("Choose an account from the list.");
@@ -236,7 +241,122 @@ public sealed class BankImportService(IDbConnectionFactory db, ChartOfAccountsSe
         }
 
         var text = string.IsNullOrWhiteSpace(description) ? line.Line.Description : description.Trim();
-        return await AllocateAsync(con, null, portfolioId, lineId, accountId, text, code?.TaxCodeId, taxAmount);
+        var result = await AllocateAsync(con, null, portfolioId, lineId, accountId, text, code?.TaxCodeId, taxAmount);
+        if (result.Ok && recordUndo && result.JournalId is { } jid && undo is not null)
+        {
+            var (batchId, batchKey) = await undo.CreateBatchAsync(portfolioId, actorUserId,
+                source == "MCP" ? "McpAllocate" : "Allocate", source, $"Allocated \"{text}\"", source == "MCP" ? "MCP" : "ALLOC");
+            if (batchId > 0)
+            {
+                await undo.AddAllocationItemAsync(batchId, portfolioId, lineId, jid, text);
+                return result with { BatchKey = batchKey };
+            }
+        }
+        return result;
+    }
+
+    /// <summary>Allocates multiple unallocated bank lines in one undoable batch.</summary>
+    public async Task<BulkAllocationResult> AllocateBulkAsync(
+        int portfolioId,
+        IReadOnlyList<BulkAllocationItem> items,
+        int? actorUserId = null,
+        string source = "Web")
+    {
+        if (items.Count == 0)
+            return new BulkAllocationResult(0, 0, []);
+
+        int batchId = 0;
+        string? batchKey = null;
+        if (undo is not null)
+        {
+            (batchId, var key) = await undo.CreateBatchAsync(portfolioId, actorUserId,
+                source == "MCP" ? "McpBulkAllocate" : "BulkAllocate", source,
+                $"Bulk allocated {items.Count} bank line{(items.Count == 1 ? "" : "s")}",
+                source == "MCP" ? "MCP" : "BULK");
+            if (batchId > 0)
+                batchKey = key;
+        }
+
+        int allocated = 0, skipped = 0;
+        var errors = new List<string>();
+        foreach (var item in items)
+        {
+            AllocationResult result;
+            try
+            {
+                result = await AllocateToAccountAsync(portfolioId, item.LineId, item.AccountId, item.Description, item.TaxCodeId, item.Tax);
+            }
+            catch (Exception ex) when (LockedPeriodService.IsLockError(ex))
+            {
+                skipped++;
+                continue;
+            }
+
+            if (result.Ok)
+            {
+                allocated++;
+                if (batchId > 0 && result.JournalId is { } jid && undo is not null)
+                    await undo.AddAllocationItemAsync(batchId, portfolioId, item.LineId, jid, item.Description);
+            }
+            else if (result.Error!.Contains("already been allocated", StringComparison.OrdinalIgnoreCase))
+            {
+                skipped++;
+            }
+            else
+            {
+                errors.Add($"Line #{item.LineId}: {result.Error}");
+            }
+        }
+
+        return new BulkAllocationResult(allocated, skipped, errors, allocated > 0 ? batchKey : null);
+    }
+
+    /// <summary>Distinct stock codes already held or traded in this portfolio, for smart ticker guessing on bank lines.</summary>
+    public async Task<IReadOnlyList<(string Market, string Code, string Name)>> GetKnownSecuritiesAsync(int portfolioId)
+    {
+        await using var con = db.Create();
+        var rows = await con.QueryAsync<(string Market, string Code, string? Name)>("""
+            SELECT strStockExchangeCode AS Market, strStockCode AS Code, MAX(ISNULL(strStockName, '')) AS Name
+            FROM tblShareTrades
+            WHERE iUserId = @portfolioId
+            GROUP BY strStockExchangeCode, strStockCode
+            ORDER BY strStockCode
+            """, new { portfolioId });
+        return rows.Select(r => (r.Market.Trim().ToUpperInvariant(), r.Code.Trim().ToUpperInvariant(), (r.Name ?? "").Trim())).ToList();
+    }
+
+    /// <summary>
+    /// Records a new share Buy (withdrawal) or Sell (deposit) from an unallocated bank line and matches them
+    /// through Trade Clearing in a single SQL transaction, so cash is counted once in the imported bank account.
+    /// </summary>
+    public async Task<(AllocationResult Result, int? TradeId)> AddTradeAndMatchAsync(int portfolioId, int lineId, BankTradeInput input, DateOnly today)
+    {
+        if (!AccountingMode.PostsJournals(await accounts.GetAccountingModeAsync(portfolioId)))
+            return (new AllocationResult("This portfolio uses single-entry accounting, so trades don't post ledger journals to match. Record the trade separately instead."), null);
+
+        await using var con = db.Create();
+        await con.OpenAsync();
+        await using var tx = await con.BeginTransactionAsync();
+
+        if (await LineAsync(con, tx, portfolioId, lineId) is not { } line)
+            return (new AllocationResult("That transaction wasn't found, or it has already been allocated."), null);
+
+        var validated = BankTradeCalculator.Build(line.Line, input, today);
+        if (!validated.IsValid)
+            return (new AllocationResult(string.Join(" ", validated.Errors.Select(e => e.Message))), null);
+
+        var trade = validated.Value!;
+        var tradeId = await TradeService.AddAsync(con, tx, portfolioId, trade);
+        var match = (await TradeMatchesAsync(con, tx, portfolioId, line, tradeId)).FirstOrDefault();
+        if (match is null)
+            throw new InvalidOperationException("The new trade's clearing journal wasn't found or its total didn't match the bank line; nothing was saved.");
+
+        var result = await AllocateAsync(con, tx, portfolioId, lineId, match.TargetAccountId, MatchDescription("trade", match.Id, match.Description));
+        if (!result.Ok)
+            throw new InvalidOperationException($"The new trade couldn't be matched ({result.Error}); nothing was saved.");
+
+        await tx.CommitAsync();
+        return (result, tradeId);
     }
 
     /// <summary>Payouts whose cash matches a deposit and whose journal hasn't been matched to an import already.</summary>
@@ -395,7 +515,14 @@ public sealed class BankImportService(IDbConnectionFactory db, ChartOfAccountsSe
                 dblTaxAmount = taxAmount ?? 0,
             };
         var result = await con.QuerySingleOrDefaultAsync<string?>("uspAllocateSuspenseTransaction", parameters, tx, commandType: CommandType.StoredProcedure);
-        return Result(result);
+        var parsed = Result(result);
+        if (!parsed.Ok)
+            return parsed;
+
+        var journalId = await con.ExecuteScalarAsync<int?>(
+            "SELECT iMatchedJournalID FROM tblJournalLines WHERE iJournalLineID = @lineId",
+            new { lineId }, tx);
+        return new AllocationResult(null, journalId);
     }
 
     /// <summary>

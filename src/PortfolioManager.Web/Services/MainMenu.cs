@@ -255,7 +255,7 @@ public static class MainMenu
                     new("Market value revaluation", "/Accounting/Revaluation"),
                     new("Lock periods", "/Accounting/Lock"),
                     new("Audit trail", "/Accounting/AuditTrail"),
-                    new("Export to Xero or MYOB", "/Accounting/Export"),
+                    new("Export to Xero, MYOB or HandiLedger", "/Accounting/Export") { Keywords = "export xero myob handiledger" },
                 ]),
             ]),
             new("tax", "Tax", "bi-percent",

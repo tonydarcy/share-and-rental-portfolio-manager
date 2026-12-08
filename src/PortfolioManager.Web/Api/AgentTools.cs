@@ -28,7 +28,7 @@ public sealed partial class AgentTools
 
     public AgentTools()
     {
-        All = [.. Build(), .. BuildBooks(), .. BuildProperty(), .. BuildAccounts(), .. BuildMobile()];
+        All = [.. Build(), .. BuildBooks(), .. BuildBankCoding(), .. BuildProperty(), .. BuildAccounts(), .. BuildMobile()];
         _byName = All.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
     }
 
@@ -546,8 +546,11 @@ public sealed partial class AgentTools
     {
         var lineId = c.RequiredInt("lineId");
         var result = await c.Service<BankImportService>().AllocateToAccountAsync(c.PortfolioId, lineId, c.RequiredInt("accountId"),
-            c.String("description"), c.Int("taxCodeId"), c.Int("taxCodeId") is null ? null : c.Decimal("tax"));
-        return Allocated(result, "Allocated.");
+            c.String("description"), c.Int("taxCodeId"), c.Int("taxCodeId") is null ? null : c.Decimal("tax"),
+            recordUndo: true, actorUserId: c.Caller.UserId, source: "MCP");
+        return result.Ok
+            ? new { Message = "Allocated.", result.JournalId, result.BatchKey }
+            : throw new AgentToolException(400, result.Error!);
     }
 
     private static async Task<object?> Match(AgentCall c)

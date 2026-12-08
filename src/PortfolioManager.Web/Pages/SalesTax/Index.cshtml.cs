@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using PortfolioManager.Core.Accounting;
 using PortfolioManager.Core.Portfolios;
 using PortfolioManager.Core.Regions;
 using PortfolioManager.Core.SalesTax;
@@ -11,7 +12,7 @@ namespace PortfolioManager.Web.Pages.SalesTax;
 /// The GST / VAT / sales tax report for a period: the boxes of the return, the totals per tax
 /// code and every transaction, on screen, printed or as CSV.
 /// </summary>
-public class IndexModel(CurrentPortfolio current, SalesTaxService salesTax, ActivityStatementService bas) : PageModel
+public class IndexModel(CurrentPortfolio current, SalesTaxService salesTax, ActivityStatementService bas, BankImportService bankImports) : PageModel
 {
     public static DateOnly Today => DateOnly.FromDateTime(DateTime.Today);
 
@@ -36,6 +37,8 @@ public class IndexModel(CurrentPortfolio current, SalesTaxService salesTax, Acti
     public ActivityStatement? Statement { get; private set; }
     public IReadOnlyDictionary<string, decimal> Entered { get; private set; } = new Dictionary<string, decimal>();
     public decimal SuggestedT1 { get; private set; }
+    public IReadOnlyList<BasComplianceIssue> ComplianceIssues { get; private set; } = [];
+    public IReadOnlyList<BasSnapshot> Snapshots { get; private set; } = [];
 
     /// <summary>The full activity statement (W, T, F labels and the summary) is Australian.</summary>
     public bool IsBas { get; private set; }
@@ -45,6 +48,11 @@ public class IndexModel(CurrentPortfolio current, SalesTaxService salesTax, Acti
     [BindProperty] public decimal? PaygAmount { get; set; }
     [BindProperty] public decimal? PaygRate { get; set; }
     [BindProperty] public Dictionary<string, string?> Labels { get; set; } = [];
+    [BindProperty] public string? DocumentId { get; set; }
+    [BindProperty] public string? SnapshotNotes { get; set; }
+
+    public IReadOnlyList<SalesTaxLine> LinesForBox(string box) =>
+        Report is null ? [] : BasComplianceChecker.LinesForBox(Report, box);
 
     public async Task<IActionResult> OnPostSettingsAsync()
     {
@@ -86,6 +94,27 @@ public class IndexModel(CurrentPortfolio current, SalesTaxService salesTax, Acti
         return RedirectToPage(new { Period, From = from.ToString("yyyy-MM-dd"), To = to.ToString("yyyy-MM-dd") });
     }
 
+    /// <summary>Saves a timestamped BAS snapshot (with optional ATO Document ID A1 and notes) for revision history and future omission checks.</summary>
+    public async Task<IActionResult> OnPostSaveSnapshotAsync()
+    {
+        await LoadAsync();
+        if (Portfolio is null || !IsBas || Statement is null || From is not { } from || To is not { } to)
+            return Forbid();
+        var savedBy = User.Identity?.Name;
+        var r = await bas.SaveSnapshotAsync(Portfolio.PortfolioId, from, to, Bas.CashBasis, Statement, DocumentId, SnapshotNotes, savedBy);
+        TempData[r.Ok ? "Message" : "Error"] = r.Ok ? "BAS snapshot saved to history." : r.Error;
+        return RedirectToPage(new { Period, From = from.ToString("yyyy-MM-dd"), To = to.ToString("yyyy-MM-dd") });
+    }
+
+    public async Task<IActionResult> OnPostDeleteSnapshotAsync(int snapshotId)
+    {
+        if (await current.GetSelectedAsync() is not { } p)
+            return Forbid();
+        var r = await bas.DeleteSnapshotAsync(p.PortfolioId, snapshotId);
+        TempData[r.Ok ? "Message" : "Error"] = r.Ok ? "BAS snapshot deleted." : r.Error;
+        return RedirectToPage(new { Period, From = From?.ToString("yyyy-MM-dd"), To = To?.ToString("yyyy-MM-dd") });
+    }
+
     public async Task<IActionResult> OnGetAsync()
     {
         await LoadAsync();
@@ -121,11 +150,15 @@ public class IndexModel(CurrentPortfolio current, SalesTaxService salesTax, Acti
         Bas = await bas.GetSettingsAsync(Portfolio.PortfolioId);
         Report = await bas.GetGstAsync(Portfolio.PortfolioId, Setup.TaxName, from, to, Bas.CashBasis);
         IsBas = region.IsAustralia;
+        var unallocated = await bankImports.GetUnallocatedAsync(Portfolio.PortfolioId);
         if (IsBas)
         {
             Entered = await bas.GetLabelsAsync(Portfolio.PortfolioId, from);
             SuggestedT1 = Bas.PaygMethod == PaygMethods.Rate ? await bas.SuggestInstalmentIncomeAsync(Portfolio.PortfolioId, from, to) : 0;
             Statement = ActivityStatementBuilder.Build(Report, Bas, Entered, SuggestedT1);
+            Snapshots = await bas.GetSnapshotsAsync(Portfolio.PortfolioId);
         }
+        var prior = IsBas ? BasComplianceChecker.FindPriorSnapshot(Snapshots, from) : null;
+        ComplianceIssues = BasComplianceChecker.Evaluate(from, to, Today, Statement, unallocated, prior);
     }
 }

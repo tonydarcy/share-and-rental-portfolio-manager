@@ -67,8 +67,12 @@ Live site: https://app.shareportfoliomanager.com. You can use it there, or run y
 
 - Broker CSV exports: CommSec, CMC, SelfWealth, Stake, Pearler, Superhero, Interactive Brokers, and any CSV with a
   header row. An example file is in `samples/`.
-- Bank statements (QIF, OFX or CSV) with allocation rules, then bank reconciliation. Bank allocation and journals
-  have phone layouts.
+- Bank statements (QIF, OFX or CSV) with an inline and bulk coding workstation (filter by side or narration, code
+  rows inline, bulk-allocate selected lines, record and match a new share buy/sell or dividend directly from a bank
+  line with auto-guessed tickers and implied unit prices), upgraded allocation rules (up to 5 required AND words, up
+  to 5 excluded NOT words, amount ranges, active/paused toggle, shared Practice rules across your portfolios,
+  automated conflict diagnostics, a live "Which rule would fire?" tester, and preview-before-apply), 1-click safe
+  batch undo across Web and MCP, and bank reconciliation. Bank allocation and journals have phone layouts.
 - Bank feeds (Accounting > Bank > Bank feeds): your bank transactions come in by themselves each day, through
   [Redbark](https://redbark.com), which connects to Australian banks under open banking (the Consumer Data Right).
   You sign up with Redbark yourself (Developer plan or higher, paid to Redbark), connect your bank there, and paste
@@ -96,16 +100,20 @@ Live site: https://app.shareportfoliomanager.com. You can use it there, or run y
   ledger reports include them. New portfolios are always double entry.
 - Locked periods, an audit trail (changes after a lock are marked), and attachments on trades, journals, clients,
   years and workpapers.
-- Export to Xero (manual journal CSV) and MYOB AccountRight (general journal), or connect the portfolio to Xero or
-  MYOB and send the journals straight there (Xero gets them as drafts to check and post), with a history of each send
-  and a warning before the same dates go twice.
+- Export to Xero (manual journal CSV), MYOB AccountRight (general journal) and **HandiLedger** (12-column double-entry
+  CSV with 4-digit codes, rolled GST `INP`/`GST` tax codes, and a pre-export summary with unallocated-line and
+  code-truncation warnings), or connect the portfolio to Xero or MYOB and send the journals straight there (Xero gets
+  them as drafts to check and post), with a history of each send and a warning before the same dates go twice.
 - Financial statements with comparatives for each entity type, and a printable report pack with declarations and an
   APES 315 compilation report.
-- GST, VAT or sales tax codes, with a report by return box (presets for Australia, the UK, the US, Canada and India).
+- GST, VAT or sales tax codes, with a report by return box and clickable box drill-down into the underlying ledger
+  lines (presets for Australia, the UK, the US, Canada and India).
 - The whole activity statement in Australia: GST on an accruals or cash basis (invoices and bills counted when they
   are paid), PAYG withholding (W1 to W5), PAYG instalments by the ATO's amount or by instalment income times the rate
-  (T1 suggested from the ledger, or a varied amount at T9), FBT instalments, wine and luxury car tax, fuel tax credits
-  and the summary to 9.
+  (T1 suggested from the ledger, or a varied amount at T9), FBT instalments, wine and luxury car tax, fuel tax credits,
+  the summary to 9, **pre-flight compliance checks** (open period, uncoded bank lines in or before the period, and
+  prior-BAS omission warnings when recurring labels 5A, W1, W2, 7D or GST drop to $0), and **saved BAS snapshots**
+  with ATO Document ID (A1) and revision history.
 
 ### Business books
 
@@ -177,7 +185,7 @@ something. It looks things up by itself, but every change is shown to you to app
 their own Anthropic API key, kept encrypted, or the host can provide one.
 
 A JSON API (`/api/v1`) and an MCP server (`/mcp`), so Claude or another AI assistant (or your own app) can read the
-portfolio, add, edit and delete trades, payouts, DRPs, rental entries and cash, record splits and returns of capital, post manual journals, create, approve, email and record payments on invoices and bills, set manual prices, import, match and allocate bank transactions (to a ledger account, or to a rental property so it reaches the rental schedule), set up rental properties, read invoices and run the CGT, income,
+portfolio, add, edit and delete trades, payouts, DRPs, rental entries and cash, record splits and returns of capital, post manual journals, create, approve, email and record payments on invoices and bills, set manual prices, import, match, preview and bulk-allocate bank transactions (to a ledger account, to a rental property so it reaches the rental schedule, or directly as a new share trade), list, test, preview, save and apply portfolio or practice allocation rules, undo bank coding or rule batches by batch key, set up rental properties, read invoices and run the CGT, income,
 trial balance, profit and loss, balance sheet and rental schedule reports. Claude connects as a custom connector by logging in to the site (OAuth); other apps use API keys. Each login makes its own API keys (account menu > API keys),
 which can be read only; a key reaches the same portfolios with the same role as its login, and every change made with
 one is logged. Details are in [README-razor-pages.md](README-razor-pages.md#api-and-mcp-server).

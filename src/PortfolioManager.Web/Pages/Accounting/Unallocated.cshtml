@@ -2,14 +2,21 @@
 @model UnallocatedModel
 @{
     ViewData["Title"] = "Unallocated transactions";
+    var undoKey = TempData["UndoBatchKey"] as string;
 }
 
-<div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom">
+<div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom gap-2">
     <h1 class="h2 mb-0">Unallocated transactions</h1>
-    <div class="d-flex gap-2">
+    <div class="d-flex flex-wrap gap-2">
         <a asp-page="/Accounting/BankImport" class="btn btn-sm btn-primary"><i class="bi bi-upload"></i> Import a statement</a>
         <a asp-page="/Accounting/ImportHistory" class="btn btn-sm btn-outline-secondary">Import history</a>
         <a asp-page="/Accounting/Rules" class="btn btn-sm btn-outline-secondary">Allocation rules</a>
+        @if (Model.RecentBatches.Count > 0)
+        {
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#undoHistory">
+                <i class="bi bi-arrow-counterclockwise"></i> Recent batches (@Model.RecentBatches.Count(b => !b.Undone))
+            </button>
+        }
     </div>
 </div>
 
@@ -19,46 +26,187 @@
     return;
 }
 
-<p class="text-muted">
-    Imported bank transactions still in <strong>Bank Import Suspense</strong>. Assign each one to an account (for example bank fees
-    or interest), or match it to a payout or trade you have recorded so the cash isn't counted twice.
+@if (!string.IsNullOrWhiteSpace(undoKey))
+{
+    <div class="alert alert-secondary py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span class="small">Changed your mind? Undo batch <code>@undoKey</code> cleanly (respecting locked periods and reconciliations).</span>
+        <form method="post" asp-page-handler="Undo" class="m-0">
+            <input type="hidden" name="batchKey" value="@undoKey" />
+            <input type="hidden" name="Side" value="@Model.Side" />
+            <input type="hidden" name="Search" value="@Model.Search" />
+            <button type="submit" class="btn btn-sm btn-warning"><i class="bi bi-arrow-counterclockwise"></i> Undo last batch</button>
+        </form>
+    </div>
+}
+
+<p class="text-muted small mb-3">
+    Code lines inline below, tick several to bulk allocate, or click <strong>Trade</strong> / <strong>Payout</strong> / <strong>Full</strong>
+    to record and match a share trade, dividend, invoice or rental entry so cash isn't counted twice.
 </p>
 
 @if (Model.Suggested.Count > 0)
 {
-    <form method="post" asp-page-handler="Apply" class="alert alert-info d-flex justify-content-between align-items-center flex-wrap gap-2">
-        <span>@Model.Suggested.Count transaction@(Model.Suggested.Count == 1 ? "" : "s") match an allocation rule.</span>
-        <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-magic"></i> Apply rules</button>
+    <div class="alert alert-info py-2 mb-3">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <span><strong>@Model.Suggested.Count</strong> transaction@(Model.Suggested.Count == 1 ? "" : "s") match an active allocation rule.</span>
+            <div class="d-flex gap-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="collapse" data-bs-target="#rulePreview">
+                    <i class="bi bi-eye"></i> Preview matches
+                </button>
+                <form method="post" asp-page-handler="Apply" class="m-0">
+                    <input type="hidden" name="Side" value="@Model.Side" />
+                    <input type="hidden" name="Search" value="@Model.Search" />
+                    <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-magic"></i> Apply @Model.Suggested.Count rule@(Model.Suggested.Count == 1 ? "" : "s")</button>
+                </form>
+            </div>
+        </div>
+        <div class="collapse mt-2" id="rulePreview">
+            <div class="table-responsive bg-body rounded border" style="max-height: 16rem;">
+                <table class="table table-sm small mb-0">
+                    <thead class="table-light">
+                        <tr><th>Date</th><th>Description</th><th class="text-end">Amount</th><th>Rule</th><th>Target account</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var l in Model.AllLines.Where(x => Model.Suggested.ContainsKey(x.LineId)))
+                        {
+                            var r = Model.Suggested[l.LineId];
+                            <tr>
+                                <td class="text-nowrap">@l.Date.ToString("d MMM yy")</td>
+                                <td>@l.Description</td>
+                                <td class="text-end text-nowrap">@l.Amount.ToString("C")</td>
+                                <td><span class="badge @(r.IsPractice ? "text-bg-primary" : "text-bg-secondary")">@(r.IsPractice ? "Practice" : "Portfolio")</span> @r.Contains</td>
+                                <td>@r.AccountName@(r.TaxCode is { Length: > 0 } tc ? $" ({tc})" : "")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+    <ul class="nav nav-pills nav-pills-sm">
+        <li class="nav-item"><a class="nav-link py-1 @(Model.Side == "all" ? "active" : "")" asp-route-side="all" asp-route-search="@Model.Search">All <span class="badge text-bg-light text-dark ms-1">@Model.AllLines.Count</span></a></li>
+        <li class="nav-item"><a class="nav-link py-1 @(Model.Side == "withdrawals" ? "active" : "")" asp-route-side="withdrawals" asp-route-search="@Model.Search">Withdrawals <span class="badge text-bg-light text-dark ms-1">@Model.WithdrawalCount</span></a></li>
+        <li class="nav-item"><a class="nav-link py-1 @(Model.Side == "deposits" ? "active" : "")" asp-route-side="deposits" asp-route-search="@Model.Search">Deposits <span class="badge text-bg-light text-dark ms-1">@Model.DepositCount</span></a></li>
+        <li class="nav-item"><a class="nav-link py-1 @(Model.Side == "matched" ? "active" : "")" asp-route-side="matched" asp-route-search="@Model.Search">Rule matched <span class="badge text-bg-light text-dark ms-1">@Model.Suggested.Count</span></a></li>
+    </ul>
+    <form method="get" class="d-flex gap-1">
+        <input type="hidden" name="side" value="@Model.Side" />
+        <input type="search" name="search" value="@Model.Search" class="form-control form-control-sm" placeholder="Filter narration..." />
+        <button type="submit" class="btn btn-sm btn-outline-secondary">Filter</button>
+    </form>
+</div>
+
+@if (Model.Lines.Count > 0)
+{
+    <form id="bulkForm" method="post" asp-page-handler="Bulk" class="card shadow-sm mb-3">
+        <input type="hidden" name="Side" value="@Model.Side" />
+        <input type="hidden" name="Search" value="@Model.Search" />
+        <div class="card-body py-2 row g-2 align-items-center">
+            <div class="col-auto small fw-bold"><span id="bulkCount">0</span> selected</div>
+            <div class="col-md-4">
+                <select name="bulkAccountId" class="form-select form-select-sm" aria-label="Bulk target account">
+                    <option value="">-- Bulk allocate selected to account --</option>
+                    @foreach (var a in Model.Accounts)
+                    {
+                        <option value="@a.AccountId">@a.DisplayName</option>
+                    }
+                </select>
+            </div>
+            @if (Model.TaxCodes.Count > 0)
+            {
+                <div class="col-md-2">
+                    <select name="bulkTaxCodeId" class="form-select form-select-sm" aria-label="Bulk tax code">
+                        <option value="">No @Model.TaxName</option>
+                        @foreach (var tc in Model.TaxCodes)
+                        {
+                            <option value="@tc.TaxCodeId">@tc.Code (@tc.Rate.ToString("0.##")%)</option>
+                        }
+                    </select>
+                </div>
+            }
+            <div class="col-md-3">
+                <input type="text" name="bulkDescription" class="form-control form-control-sm" maxlength="500" placeholder="Optional description override" />
+            </div>
+            <div class="col-auto">
+                <button type="submit" class="btn btn-sm btn-success" id="bulkSubmit" disabled><i class="bi bi-check2-all"></i> Allocate selected</button>
+            </div>
+        </div>
     </form>
 }
 
-<div class="card shadow-sm">
+<div class="card shadow-sm mb-4">
     <div class="table-responsive">
         <table class="table table-hover table-sm align-middle mb-0 table-stack">
             <thead class="table-light">
                 <tr>
+                    <th style="width:2rem"><input type="checkbox" id="selectAllLines" class="form-check-input" aria-label="Select all visible rows" /></th>
                     <th>Date</th>
                     <th>Description</th>
                     <th class="text-end">Amount</th>
-                    <th>Rule</th>
-                    <th></th>
+                    <th style="min-width:22rem">Quick inline coding</th>
+                    <th class="text-end">Actions</th>
                 </tr>
             </thead>
             <tbody>
                 @if (Model.Lines.Count == 0)
                 {
-                    <tr><td colspan="5" class="text-center text-muted p-4">Everything imported has been allocated.</td></tr>
+                    <tr><td colspan="6" class="text-center text-muted p-4">@(Model.AllLines.Count == 0 ? "Everything imported has been allocated." : "No unallocated transactions match your filter.")</td></tr>
                 }
                 @foreach (var l in Model.Lines)
                 {
+                    Model.Suggested.TryGetValue(l.LineId, out var rule);
                     <tr>
-                        <td class="text-nowrap">@l.Date.ToString("d MMM yyyy")</td>
-                        <td>@l.Description</td>
+                        <td>
+                            <input type="checkbox" name="selectedLineIds" value="@l.LineId" form="bulkForm" class="form-check-input line-check" aria-label="Select @l.Description" />
+                        </td>
+                        <td class="text-nowrap small">@l.Date.ToString("d MMM yyyy")</td>
+                        <td>
+                            <div>@l.Description</div>
+                            <div class="small text-muted">
+                                @if (rule is not null)
+                                {
+                                    <span class="badge @(rule.IsPractice ? "text-bg-primary" : "text-bg-secondary") me-1">@(rule.IsPractice ? "Practice rule" : "Rule")</span>
+                                }
+                                <a asp-page="/Accounting/Rules" asp-route-contains="@AllocationRule.Suggest(l.Description)" class="text-decoration-none">+ Rule</a>
+                            </div>
+                        </td>
                         <td class="text-end text-nowrap fw-bold @(l.IsDeposit ? "text-success" : "text-danger")">@l.Amount.ToString("C")</td>
-                        <td class="small text-muted">@(Model.Suggested.TryGetValue(l.LineId, out var rule) ? rule.AccountName : "")</td>
-                        <td class="text-end">
-                            <a asp-page="/Accounting/Allocate" asp-route-id="@l.LineId" class="btn btn-sm btn-success"><i class="bi bi-check2-circle"></i> Allocate</a>
-                            <a asp-page="/Clients/Queries" asp-route-line="@l.LineId" class="btn btn-sm btn-outline-secondary" title="Ask the client what this is"><i class="bi bi-question-circle"></i><span class="visually-hidden">Ask the client</span></a>
+                        <td>
+                            <form method="post" asp-page-handler="Inline" class="d-flex flex-wrap gap-1 align-items-center">
+                                <input type="hidden" name="lineId" value="@l.LineId" />
+                                <input type="hidden" name="Side" value="@Model.Side" />
+                                <input type="hidden" name="Search" value="@Model.Search" />
+                                <select name="accountId" class="form-select form-select-sm flex-grow-1" style="min-width:11rem" required aria-label="Account for @l.Description">
+                                    <option value="">-- Account --</option>
+                                    @foreach (var a in Model.Accounts)
+                                    {
+                                        <option value="@a.AccountId" selected="@(rule?.AccountId == a.AccountId)">@a.DisplayName</option>
+                                    }
+                                </select>
+                                @if (Model.TaxCodes.Count > 0)
+                                {
+                                    <select name="taxCodeId" class="form-select form-select-sm" style="width:6.5rem" aria-label="Tax code">
+                                        <option value="">No @Model.TaxName</option>
+                                        @foreach (var tc in Model.TaxCodes)
+                                        {
+                                            <option value="@tc.TaxCodeId" selected="@(rule?.TaxCodeId == tc.TaxCodeId)">@tc.Code</option>
+                                        }
+                                    </select>
+                                }
+                                <button type="submit" class="btn btn-sm btn-success" title="Allocate to selected account"><i class="bi bi-check2"></i></button>
+                            </form>
+                        </td>
+                        <td class="text-end text-nowrap">
+                            <a asp-page="/Accounting/Allocate" asp-route-id="@l.LineId" asp-route-open="newtrade" class="btn btn-sm btn-outline-primary py-0" title="Record as a share @(l.IsDeposit ? "sale" : "purchase")">Trade</a>
+                            @if (l.IsDeposit)
+                            {
+                                <a asp-page="/Accounting/Allocate" asp-route-id="@l.LineId" asp-route-open="new" class="btn btn-sm btn-outline-success py-0" title="Record as a new dividend / payout">Payout</a>
+                            }
+                            <a asp-page="/Accounting/Allocate" asp-route-id="@l.LineId" class="btn btn-sm btn-outline-secondary py-0">Full</a>
+                            <a asp-page="/Clients/Queries" asp-route-line="@l.LineId" class="btn btn-sm btn-outline-secondary py-0" title="Ask the client what this is"><i class="bi bi-question-circle"></i><span class="visually-hidden">Ask the client</span></a>
                         </td>
                     </tr>
                 }
@@ -67,7 +215,7 @@
             {
                 <tfoot>
                     <tr class="table-active fw-bold">
-                        <td colspan="2">@Model.Lines.Count transaction@(Model.Lines.Count == 1 ? "" : "s")</td>
+                        <td colspan="3">@Model.Lines.Count transaction@(Model.Lines.Count == 1 ? "" : "s")</td>
                         <td class="text-end">@Model.Lines.Sum(l => l.Amount).ToString("C")</td>
                         <td colspan="2"></td>
                     </tr>
@@ -76,3 +224,76 @@
         </table>
     </div>
 </div>
+
+@if (Model.RecentBatches.Count > 0)
+{
+    <div class="collapse mb-4" id="undoHistory">
+        <div class="card shadow-sm">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span class="fw-bold">Recent coding &amp; rule batches (Web &amp; MCP)</span>
+                <span class="small text-muted">1-click concurrency-safe undo</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0 small">
+                    <thead class="table-light">
+                        <tr><th>When</th><th>Batch</th><th>Source</th><th>Summary</th><th class="text-end">Items</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var b in Model.RecentBatches)
+                        {
+                            <tr class="@(b.Undone ? "text-muted" : "")">
+                                <td class="text-nowrap">@b.CreatedDate.ToString("d MMM HH:mm")</td>
+                                <td><code>@b.BatchKey</code></td>
+                                <td><span class="badge @(b.Source == "MCP" ? "text-bg-info" : "text-bg-light text-dark border")">@b.Source</span></td>
+                                <td>@b.Summary</td>
+                                <td class="text-end">@b.ItemCount</td>
+                                <td class="text-end">
+                                    @if (b.Undone)
+                                    {
+                                        <span class="badge text-bg-secondary">Undone</span>
+                                    }
+                                    else
+                                    {
+                                        <form method="post" asp-page-handler="Undo" class="d-inline"
+                                              onsubmit="return confirm('Undo batch @b.BatchKey? Reconciled or locked lines will be skipped.');">
+                                            <input type="hidden" name="batchKey" value="@b.BatchKey" />
+                                            <input type="hidden" name="Side" value="@Model.Side" />
+                                            <input type="hidden" name="Search" value="@Model.Search" />
+                                            <button type="submit" class="btn btn-sm btn-outline-warning py-0"><i class="bi bi-arrow-counterclockwise"></i> Undo</button>
+                                        </form>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+}
+
+@section Scripts {
+    <script>
+        (() => {
+            const all = document.getElementById('selectAllLines');
+            const checks = () => Array.from(document.querySelectorAll('.line-check'));
+            const countEl = document.getElementById('bulkCount');
+            const btn = document.getElementById('bulkSubmit');
+            const sync = () => {
+                const n = checks().filter(c => c.checked).length;
+                if (countEl) countEl.textContent = String(n);
+                if (btn) btn.disabled = n === 0;
+            };
+            if (all) {
+                all.addEventListener('change', () => {
+                    checks().forEach(c => c.checked = all.checked);
+                    sync();
+                });
+            }
+            document.addEventListener('change', e => {
+                if (e.target && e.target.classList && e.target.classList.contains('line-check')) sync();
+            });
+            sync();
+        })();
+    </script>
+}

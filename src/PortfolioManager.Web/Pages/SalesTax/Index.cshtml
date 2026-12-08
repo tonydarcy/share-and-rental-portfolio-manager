@@ -65,6 +65,26 @@
     <div class="alert alert-warning py-2">@warning</div>
 }
 
+@if (Model.ComplianceIssues.Count > 0)
+{
+    var hasWarn = Model.ComplianceIssues.Any(i => i.Severity == PortfolioManager.Core.SalesTax.BasComplianceChecker.Warning);
+    <div class="alert @(hasWarn ? "alert-warning" : "alert-info") py-2 mb-3">
+        <div class="fw-bold small mb-1"><i class="bi bi-shield-exclamation me-1"></i>Pre-flight checks (@Model.ComplianceIssues.Count)</div>
+        <ul class="mb-0 small ps-3">
+            @foreach (var issue in Model.ComplianceIssues)
+            {
+                <li>
+                    @issue.Message
+                    @if (issue.ActionPage is { } link)
+                    {
+                        <a asp-page="@link" class="ms-1">Review unallocated</a>
+                    }
+                </li>
+            }
+        </ul>
+    </div>
+}
+
 <p class="text-muted">
     @Model.Portfolio.Name, @r!.From.ToString("d MMM yyyy") to @r.To.ToString("d MMM yyyy").
     Made from every bank allocation and journal line with a @tax code, by its date@(Model.Bas.CashBasis ? "; on the cash basis, invoices and bills count when they are paid, in proportion to the part paid" : "").
@@ -168,8 +188,80 @@
                     <button type="submit" class="btn btn-sm btn-outline-primary mt-2">Save settings</button>
                 </div>
             </form>
+            <form method="post" asp-page-handler="SaveSnapshot" class="card shadow-sm mt-3">
+                <input type="hidden" name="Period" value="@Model.Period" />
+                <input type="hidden" name="From" value="@Model.From?.ToString("yyyy-MM-dd")" />
+                <input type="hidden" name="To" value="@Model.To?.ToString("yyyy-MM-dd")" />
+                <div class="card-body">
+                    <h3 class="h6">Save BAS snapshot</h3>
+                    <p class="small text-muted mb-2">Save a revision before lodging so future BAS periods can automatically warn if recurring labels (5A, W1, W2, 7D) are missing.</p>
+                    <div class="row g-2">
+                        <div class="col-sm-6">
+                            <label class="form-label small mb-0" for="basDocId">ATO Document ID (A1)</label>
+                            <input id="basDocId" name="DocumentId" type="text" maxlength="40" class="form-control form-control-sm" placeholder="Optional" />
+                        </div>
+                        <div class="col-sm-6">
+                            <label class="form-label small mb-0" for="basNotes">Notes</label>
+                            <input id="basNotes" name="SnapshotNotes" type="text" maxlength="500" class="form-control form-control-sm" placeholder="e.g. Lodged via ATO portal" />
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-sm btn-success mt-2"><i class="bi bi-camera me-1"></i>Save snapshot</button>
+                </div>
+            </form>
         </div>
     </div>
+
+    @if (Model.Snapshots.Count > 0)
+    {
+        <h2 class="h5">Saved BAS history</h2>
+        <div class="card shadow-sm mb-4">
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Period</th>
+                            <th>Rev</th>
+                            <th>Doc ID</th>
+                            <th class="text-end">1A</th>
+                            <th class="text-end">1B</th>
+                            <th class="text-end">W5</th>
+                            <th class="text-end">5A</th>
+                            <th class="text-end">9 (Net)</th>
+                            <th>Saved</th>
+                            <th class="no-print"></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var s in Model.Snapshots)
+                        {
+                            <tr>
+                                <td class="text-nowrap">@s.PeriodFrom.ToString("d MMM yy") – @s.PeriodTo.ToString("d MMM yy") @(s.CashBasis ? "(Cash)" : "")</td>
+                                <td>#@s.Revision</td>
+                                <td class="small">@(s.DocumentId ?? "—")</td>
+                                <td class="text-end">@s.Label1A.ToString("C0")</td>
+                                <td class="text-end">@s.Label1B.ToString("C0")</td>
+                                <td class="text-end">@s.W5.ToString("C0")</td>
+                                <td class="text-end">@s.Label5A.ToString("C0")</td>
+                                <td class="text-end fw-bold">@s.Label9.ToString("C0")</td>
+                                <td class="small text-muted text-nowrap">
+                                    @s.SavedDate.ToString("d MMM yy")@(s.Notes is { Length: > 0 } n ? $" · {n}" : "")
+                                </td>
+                                <td class="text-end no-print">
+                                    <form method="post" asp-page-handler="DeleteSnapshot" asp-route-snapshotId="@s.SnapshotId" class="d-inline"
+                                          onsubmit="return confirm('Delete this BAS snapshot?');">
+                                        <input type="hidden" name="Period" value="@Model.Period" />
+                                        <input type="hidden" name="From" value="@Model.From?.ToString("yyyy-MM-dd")" />
+                                        <input type="hidden" name="To" value="@Model.To?.ToString("yyyy-MM-dd")" />
+                                        <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-1" title="Delete snapshot"><i class="bi bi-trash"></i></button>
+                                    </form>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
 }
 
 <h2 class="h5">Return boxes</h2>
@@ -184,11 +276,48 @@
                 }
                 @foreach (var b in r.Boxes)
                 {
+                    var boxLines = Model.LinesForBox(b.Box);
+                    var collapseId = "box-" + new string(b.Box.Where(char.IsLetterOrDigit).ToArray());
                     <tr>
-                        <td class="fw-bold">@b.Box</td>
+                        <td class="fw-bold">
+                            @if (boxLines.Count > 0)
+                            {
+                                <button type="button" class="btn btn-link btn-sm p-0 fw-bold text-decoration-none" data-bs-toggle="collapse" data-bs-target="#@collapseId">
+                                    <i class="bi bi-chevron-right me-1 small"></i>@b.Box
+                                </button>
+                                <span class="badge text-bg-light border ms-1">@boxLines.Count</span>
+                            }
+                            else
+                            {
+                                @b.Box
+                            }
+                        </td>
                         <td class="text-end">@b.Amount.ToString("C")</td>
                         <td class="small text-muted">@string.Join(", ", b.Codes)</td>
                     </tr>
+                    @if (boxLines.Count > 0)
+                    {
+                        <tr class="collapse" id="@collapseId">
+                            <td colspan="3" class="bg-body-tertiary p-2">
+                                <table class="table table-sm small mb-0">
+                                    <thead><tr><th>Date</th><th>Description</th><th>Account</th><th>Code</th><th class="text-end">Before tax</th><th class="text-end">@tax</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var bl in boxLines)
+                                        {
+                                            <tr>
+                                                <td class="text-nowrap"><a asp-page="/Accounting/Journal" asp-route-id="@bl.JournalId">@bl.Date.ToString("d")</a></td>
+                                                <td>@bl.Description</td>
+                                                <td>@bl.AccountName</td>
+                                                <td>@r.CodesById[bl.TaxCodeId].Code</td>
+                                                <td class="text-end">@bl.Net.ToString("C")</td>
+                                                <td class="text-end">@bl.Tax.ToString("C")</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </td>
+                        </tr>
+                    }
                 }
             </tbody>
         </table>
