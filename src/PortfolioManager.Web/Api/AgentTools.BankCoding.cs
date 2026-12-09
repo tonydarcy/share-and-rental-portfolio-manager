@@ -92,12 +92,12 @@ public sealed partial class AgentTools
             UndoBatch),
 
         new("export_practice_rules_sync", "Export Practice rules as portable sync JSON",
-            "Exports the signed-in user's shared Practice allocation rules (never any client/portfolio data) in the unified bank-allocation-rules-sync JSON format compatible with EzyAcc.",
+            "Exports the signed-in user's shared Practice allocation rules (never any client/portfolio data) in the portable bank-allocation-rules-sync JSON format.",
             false, new ToolSchema().Portfolio().Build(),
             ExportPracticeRulesSync),
 
-        new("preview_practice_rules_sync", "Preview importing global/practice rules JSON",
-            "Dry-run preview comparing an incoming bank-allocation-rules-sync JSON bundle (from EzyAcc or another Share Portfolio Manager instance) against your Practice rules, reporting New, Update, Conflict, Unchanged and Unmapped GL codes.",
+        new("preview_practice_rules_sync", "Preview importing practice rules JSON",
+            "Dry-run preview comparing an incoming bank-allocation-rules-sync JSON bundle against your Practice rules, reporting New, Update, Conflict, Unchanged and Unmapped GL codes.",
             false, new ToolSchema().Portfolio()
                 .String("bundleJson", "JSON string in bank-allocation-rules-sync format", required: true).Build(),
             PreviewPracticeRulesSync),

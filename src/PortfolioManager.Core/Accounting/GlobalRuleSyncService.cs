@@ -10,9 +10,9 @@ using PortfolioManager.Core.Exports;
 namespace PortfolioManager.Core.Accounting;
 
 /// <summary>
-/// Portable JSON sync format shared between Share Portfolio Manager (Practice rules)
-/// and EzyAcc (Global rules, iCompanyId = 0). Strictly contains generic merchant rules —
-/// never any client/portfolio-specific data.
+/// Portable JSON sync format for sharing Practice / Global bank allocation rules
+/// across instances or external accounting systems. Strictly contains generic merchant
+/// rules — never any client/portfolio-specific data.
 /// </summary>
 public sealed record GlobalRuleSyncBundle(
     string Format,
@@ -39,7 +39,7 @@ public sealed record GlobalRuleSyncEntry(
     bool Active,
     DateTime? UpdatedAtUtc);
 
-/// <summary>Saved mapping from an external GL code (e.g. EzyAcc / HandiLedger) to an SPM account number and tax code.</summary>
+/// <summary>Saved mapping from an external GL code (e.g. HandiLedger) to an SPM account number and tax code.</summary>
 public sealed record PracticeRuleAccountMap(
     int MapId,
     int OwnerLoginId,
@@ -95,8 +95,8 @@ public sealed record RuleSyncApplyResult(
     IReadOnlyList<string> Errors);
 
 /// <summary>
-/// Exports, previews and imports shared global/practice bank allocation rules between
-/// Share Portfolio Manager and EzyAcc using a stable ruleUid + canonical keyword signature
+/// Exports, previews and imports shared practice bank allocation rules across instances
+/// or external accounting systems using a stable ruleUid + canonical keyword signature
 /// and a saved GL-code-to-account-number mapping table.
 /// </summary>
 public sealed class GlobalRuleSyncService(
@@ -117,7 +117,7 @@ public sealed class GlobalRuleSyncService(
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     };
 
-    /// <summary>EzyAcc stores unbounded amounts using sentinel values (-9999999.99 / 99999999.99).</summary>
+    /// <summary>External systems sometimes encode unbounded amounts with large sentinel values (-9999999.99 / 99999999.99).</summary>
     public static decimal? NormaliseBound(decimal? value, bool isMin)
     {
         if (value is null)
@@ -158,8 +158,8 @@ public sealed class GlobalRuleSyncService(
     }
 
     /// <summary>
-    /// Canonical keyword + amount + direction signature identical to EzyAcc's rulesSync.ts,
-    /// used as a fallback match when syncing pre-existing rules that don't share a ruleUid yet.
+    /// Canonical keyword + amount + direction signature used as a fallback match
+    /// when syncing pre-existing rules that don't share a ruleUid yet.
     /// </summary>
     public static string BuildSignature(
         string direction,

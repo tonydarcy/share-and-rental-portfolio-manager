@@ -55,13 +55,13 @@ public class GlobalRuleSyncTests
     }
 
     [Fact]
-    public void Parse_bundle_normalises_ezyacc_unbounded_amount_sentinels_to_null()
+    public void Parse_bundle_normalises_unbounded_amount_sentinels_to_null()
     {
-        const string ezyAccJson = """
+        const string externalJson = """
         {
           "format": "bank-allocation-rules-sync",
           "schemaVersion": "1.0",
-          "sourceApp": "EzyAcc",
+          "sourceApp": "ExternalLedger",
           "exportedAtUtc": "2026-12-10T00:00:00Z",
           "rules": [
             {
@@ -83,7 +83,7 @@ public class GlobalRuleSyncTests
         }
         """;
 
-        var (bundle, err) = GlobalRuleSyncService.ParseBundle(ezyAccJson);
+        var (bundle, err) = GlobalRuleSyncService.ParseBundle(externalJson);
         Assert.Null(err);
         var rule = Assert.Single(bundle!.Rules);
         Assert.Equal("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", rule.RuleUid);
@@ -96,7 +96,7 @@ public class GlobalRuleSyncTests
     public void Preview_resolves_saved_gl_map_4_digit_prefix_and_flags_unmapped_codes()
     {
         var bundle = new GlobalRuleSyncBundle(
-            GlobalRuleSyncService.SyncFormat, "1.0", "EzyAcc", DateTime.UtcNow,
+            GlobalRuleSyncService.SyncFormat, "1.0", "ExternalLedger", DateTime.UtcNow,
             [
                 new("uid-1", ["TELSTRA"], [], RuleDirection.Withdrawal, "3910", null, "Telephone", "GST", null, null, 10, null, null, 0m, true, DateTime.UtcNow),
                 new("uid-2", ["OPTUS"], [], RuleDirection.Withdrawal, "391010", null, "Telephone Sub", null, null, null, 10, null, null, 0m, true, DateTime.UtcNow),
@@ -139,7 +139,7 @@ public class GlobalRuleSyncTests
         ];
 
         var bundle = new GlobalRuleSyncBundle(
-            GlobalRuleSyncService.SyncFormat, "1.0", "EzyAcc", newer,
+            GlobalRuleSyncService.SyncFormat, "1.0", "ExternalLedger", newer,
             [
                 new("uid-conflict", ["TELSTRA"], [], RuleDirection.Withdrawal, null, 6300, "Phone", "GST", null, null, 10, null, "222", 0m, true, older),
                 new("remote-uid-ato", ["ATO"], [], RuleDirection.Withdrawal, null, 2100, "Tax", "FRE", null, null, 10, null, null, 0m, true, newer),

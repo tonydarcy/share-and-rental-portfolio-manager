@@ -9,8 +9,8 @@
 <div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom gap-2">
     <h1 class="h2 mb-0">Allocation rules</h1>
     <div class="d-flex gap-2 flex-wrap">
-        <a asp-page-handler="ExportPracticeRules" class="btn btn-sm btn-outline-primary" title="Download your Practice rules (no client data) as JSON to sync with EzyAcc">Export practice rules (JSON)</a>
-        <a href="#rules-sync" class="btn btn-sm btn-outline-secondary">Sync with EzyAcc</a>
+        <a asp-page-handler="ExportPracticeRules" class="btn btn-sm btn-outline-primary" title="Download your Practice rules (no client data) as portable JSON">Export practice rules (JSON)</a>
+        <a href="#rules-sync" class="btn btn-sm btn-outline-secondary">Sync practice rules</a>
         <a asp-page="/Accounting/Unallocated" class="btn btn-sm btn-outline-secondary">Unallocated transactions</a>
     </div>
 </div>
@@ -258,7 +258,7 @@
                     <input asp-for="Input.PersonalUsePct" type="number" step="0.01" min="0" max="100" class="form-control form-control-sm" />
                 </div>
                 <div class="col-md-4">
-                    <label asp-for="Input.ExternalGlCode" class="form-label small mb-1">External GL code (EzyAcc / HandiLedger)</label>
+                    <label asp-for="Input.ExternalGlCode" class="form-label small mb-1">External GL code (e.g. HandiLedger)</label>
                     <input asp-for="Input.ExternalGlCode" class="form-control form-control-sm" maxlength="20" placeholder="Optional e.g. 3910" />
                 </div>
                 <div class="col-md-6 d-flex flex-wrap gap-3 pt-1">
@@ -357,7 +357,7 @@
 <div id="rules-sync" class="card shadow-sm mt-4">
     <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
         <div>
-            <h2 class="h5 mb-0">Sync global rules (EzyAcc ↔ Share Portfolio Manager)</h2>
+            <h2 class="h5 mb-0">Sync practice rules (JSON import / export)</h2>
             <div class="small text-muted">Exports and imports only shared Practice / Global rules — never any client or portfolio data.</div>
         </div>
         <a asp-page-handler="ExportPracticeRules" class="btn btn-sm btn-outline-primary">Download Practice rules JSON (@Model.PracticeRuleCount)</a>
@@ -374,7 +374,7 @@
                     <input type="hidden" name="Scope" value="@Model.Scope" />
                     <input type="hidden" name="Search" value="@Model.Search" />
                     <div class="col-12">
-                        <label asp-for="SyncFile" class="form-label small mb-1">Upload rules JSON file (from EzyAcc or another Share Portfolio Manager instance)</label>
+                        <label asp-for="SyncFile" class="form-label small mb-1">Upload rules JSON file (from another Share Portfolio Manager instance or external ledger)</label>
                         <input asp-for="SyncFile" type="file" accept=".json,application/json" class="form-control form-control-sm" />
                     </div>
                     <div class="col-12">
@@ -389,7 +389,7 @@
 
             <div class="col-lg-5">
                 <h3 class="h6">External GL code → SPM account map</h3>
-                <p class="small text-muted mb-2">Map EzyAcc / HandiLedger GL codes once so synced rules land on the right SPM account automatically.</p>
+                <p class="small text-muted mb-2">Map external GL codes (such as HandiLedger 4-digit codes) once so synced rules land on the right account automatically.</p>
                 <form method="post" asp-page-handler="SaveAccountMap" class="row g-2 align-items-end mb-3">
                     <input type="hidden" name="Scope" value="@Model.Scope" />
                     <input type="hidden" name="Search" value="@Model.Search" />

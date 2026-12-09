@@ -6,11 +6,11 @@
 --
 -- What it changes:
 --   * tblAllocationRule: adds strRuleUid, strSupplierAbn, dblPersonalUsePct,
---     dtmUpdatedUtc (parity with EzyAcc bank rules).
+--     dtmUpdatedUtc.
 --   * tblPracticeAllocationRule: adds strRuleUid, strExternalGlCode,
---     strSupplierAbn, dblPersonalUsePct, dtmUpdatedUtc so global rules sync
---     cleanly and losslessly between Share Portfolio Manager and EzyAcc.
---   * tblPracticeRuleAccountMap (new): maps external GL codes (e.g. EzyAcc /
+--     strSupplierAbn, dblPersonalUsePct, dtmUpdatedUtc so practice rules sync
+--     cleanly across instances and external accounting systems.
+--   * tblPracticeRuleAccountMap (new): maps external GL codes (e.g.
 --     HandiLedger 4-6 digit codes) to SPM account numbers and tax codes per
 --     owner login, reused across syncs.
 --   * Updates uspGetAllocationRules, uspSaveAllocationRule,
