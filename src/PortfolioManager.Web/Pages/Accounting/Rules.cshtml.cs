@@ -17,7 +17,8 @@ public class RulesModel(
     AllocationRuleService rules,
     ChartOfAccountsService chart,
     SalesTaxService salesTax,
-    BankUndoService undo) : PageModel
+    BankUndoService undo,
+    GlobalRuleSyncService sync) : PageModel
 {
     [BindProperty(SupportsGet = true)] public int? Id { get; set; }
     [BindProperty(SupportsGet = true)] public bool Practice { get; set; }
@@ -29,6 +30,12 @@ public class RulesModel(
     [BindProperty(SupportsGet = true)] public string TestDirection { get; set; } = RuleDirection.Withdrawal;
 
     [BindProperty] public AllocationRuleInput Input { get; set; } = new();
+    [BindProperty] public string? SyncJson { get; set; }
+    [BindProperty] public IFormFile? SyncFile { get; set; }
+    [BindProperty] public bool OverwriteConflicts { get; set; }
+    [BindProperty] public string? MapGlCode { get; set; }
+    [BindProperty] public int MapAccountId { get; set; }
+    [BindProperty] public int? MapTaxCodeId { get; set; }
 
     public PortfolioSummary? Portfolio { get; private set; }
     public IReadOnlyList<AllocationRule> AllRules { get; private set; } = [];
@@ -37,6 +44,9 @@ public class RulesModel(
         = new Dictionary<(bool, int), RuleDiagnostic>();
     public IReadOnlyList<AccountChoice> Accounts { get; private set; } = [];
     public IReadOnlyList<TaxCode> TaxCodes { get; private set; } = [];
+    public IReadOnlyList<PracticeRuleAccountMap> AccountMaps { get; private set; } = [];
+    public RuleSyncPreview? SyncPreview { get; private set; }
+    public string? SyncError { get; private set; }
     public string TaxName { get; private set; } = "Tax";
     public RuleTestResult? TestResult { get; private set; }
     public int ProblemCount { get; private set; }
@@ -65,6 +75,10 @@ public class RulesModel(
                 AmountMax = rule.AmountMax,
                 IsActive = rule.IsActive,
                 IsPractice = rule.IsPractice,
+                ExternalGlCode = rule.ExternalGlCode,
+                SupplierAbn = rule.SupplierAbn,
+                PersonalUsePct = rule.PersonalUsePct,
+                RuleUid = rule.RuleUid,
             };
         }
         else if (!string.IsNullOrWhiteSpace(contains))
@@ -176,6 +190,116 @@ public class RulesModel(
         return RedirectToPage(new { Scope, Search });
     }
 
+    public async Task<IActionResult> OnGetExportPracticeRulesAsync()
+    {
+        var portfolio = await current.GetSelectedAsync();
+        var loginId = CurrentPortfolio.UserId(User);
+        var bundle = await sync.ExportAsync(loginId, portfolio?.PortfolioId);
+        var json = GlobalRuleSyncService.SerializeBundle(bundle);
+        var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+        return File(bytes, "application/json", $"practice-rules-{DateTime.Today:yyyy-MM-dd}.json");
+    }
+
+    public async Task<IActionResult> OnPostPreviewSyncAsync()
+    {
+        if (await LoadAsync() is { } refusal)
+            return refusal;
+
+        var json = await ReadSyncJsonAsync();
+        var (bundle, error) = GlobalRuleSyncService.ParseBundle(json);
+        if (bundle is null)
+        {
+            SyncError = error;
+            return Page();
+        }
+
+        SyncJson = json;
+        SyncPreview = await sync.PreviewImportAsync(CurrentPortfolio.UserId(User), Portfolio?.PortfolioId, bundle);
+        return Page();
+    }
+
+    public async Task<IActionResult> OnPostApplySyncAsync()
+    {
+        if (await LoadAsync() is { } refusal)
+            return refusal;
+
+        var json = await ReadSyncJsonAsync();
+        var (bundle, error) = GlobalRuleSyncService.ParseBundle(json);
+        if (bundle is null)
+        {
+            SyncError = error;
+            return Page();
+        }
+
+        var res = await sync.ApplyImportAsync(CurrentPortfolio.UserId(User), Portfolio?.PortfolioId, bundle, OverwriteConflicts);
+        var parts = new List<string>();
+        if (res.Created > 0) parts.Add($"{res.Created} added");
+        if (res.Updated > 0) parts.Add($"{res.Updated} updated");
+        if (res.ConflictsOverwritten > 0) parts.Add($"{res.ConflictsOverwritten} conflict(s) overwritten");
+        if (res.ConflictsSkipped > 0) parts.Add($"{res.ConflictsSkipped} conflict(s) skipped");
+        if (res.Unchanged > 0) parts.Add($"{res.Unchanged} unchanged");
+        if (res.UnmappedSkipped > 0) parts.Add($"{res.UnmappedSkipped} unmapped skipped");
+        if (res.Errors.Count > 0)
+            TempData["Error"] = $"Sync finished with errors ({string.Join(", ", parts)}): {string.Join(" | ", res.Errors.Take(3))}";
+        else
+            TempData["Message"] = parts.Count > 0 ? $"Practice rules synced: {string.Join(", ", parts)}." : "No changes to apply.";
+        return RedirectToPage(new { Scope = "practice", Search });
+    }
+
+    public async Task<IActionResult> OnPostSaveAccountMapAsync()
+    {
+        if (await LoadAsync() is { } refusal)
+            return refusal;
+
+        var acct = Accounts.FirstOrDefault(a => a.AccountId == MapAccountId);
+        var acctNum = AllocationRuleService.TryParseAccountNumber(acct?.DisplayName);
+        if (string.IsNullOrWhiteSpace(MapGlCode) || acct is null || acctNum is not { } num || num <= 0)
+        {
+            SyncError = "Enter an external GL code and choose an account with an account number.";
+        }
+        else
+        {
+            var acctName = acct.DisplayName.Contains(" - ") ? acct.DisplayName[(acct.DisplayName.IndexOf(" - ") + 3)..] : acct.DisplayName;
+            var taxCode = MapTaxCodeId is { } tid ? TaxCodes.FirstOrDefault(t => t.TaxCodeId == tid)?.Code : null;
+            var res = await sync.SaveAccountMapAsync(CurrentPortfolio.UserId(User), MapGlCode, num, acctName, taxCode);
+            if (!res.Ok)
+                SyncError = res.Error;
+            else
+                TempData["Message"] = $"Mapped external GL {MapGlCode.Trim()} → {num} - {acctName}.";
+        }
+
+        AccountMaps = await sync.GetAccountMapsAsync(CurrentPortfolio.UserId(User));
+        if (!string.IsNullOrWhiteSpace(SyncJson))
+        {
+            var (bundle, _) = GlobalRuleSyncService.ParseBundle(SyncJson);
+            if (bundle is not null)
+                SyncPreview = await sync.PreviewImportAsync(CurrentPortfolio.UserId(User), Portfolio?.PortfolioId, bundle);
+            return Page();
+        }
+        return RedirectToPage(new { Scope, Search });
+    }
+
+    public async Task<IActionResult> OnPostDeleteAccountMapAsync(string externalGlCode)
+    {
+        if (await LoadAsync() is { } refusal)
+            return refusal;
+        var res = await sync.DeleteAccountMapAsync(CurrentPortfolio.UserId(User), externalGlCode);
+        TempData[res.Ok ? "Message" : "Error"] = res.Ok ? $"Removed mapping for GL {externalGlCode}." : res.Error;
+        return RedirectToPage(new { Scope, Search });
+    }
+
+    private async Task<string> ReadSyncJsonAsync()
+    {
+        if (SyncFile is { Length: > 0 })
+        {
+            if (SyncFile.Length > 5 * 1024 * 1024)
+                return "";
+            using var reader = new StreamReader(SyncFile.OpenReadStream());
+            return await reader.ReadToEndAsync();
+        }
+        return SyncJson ?? "";
+    }
+
     private async Task<IActionResult?> LoadAsync()
     {
         Portfolio = await current.GetSelectedAsync();
@@ -193,6 +317,7 @@ public class RulesModel(
         }
 
         AllRules = await rules.GetEffectiveAsync(Portfolio.PortfolioId, loginId);
+        AccountMaps = await sync.GetAccountMapsAsync(loginId);
         var validAccountIds = Accounts.Select(a => a.AccountId).ToHashSet();
         Diagnostics = AllocationRuleDiagnostics.Inspect(AllRules, validAccountIds);
 

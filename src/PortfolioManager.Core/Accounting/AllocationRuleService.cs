@@ -45,7 +45,12 @@ public sealed record AllocationRule(
     int HitCount = 0,
     DateTime? LastUsed = null,
     bool IsPractice = false,
-    int? AccountNumber = null)
+    int? AccountNumber = null,
+    string? RuleUid = null,
+    string? ExternalGlCode = null,
+    string? SupplierAbn = null,
+    decimal PersonalUsePct = 0m,
+    DateTime? UpdatedUtc = null)
 {
     public const int MaxWords = 5;
 
@@ -277,7 +282,12 @@ public sealed record PracticeAllocationRule(
     int SortOrder,
     bool IsActive,
     int HitCount,
-    DateTime? LastUsed);
+    DateTime? LastUsed,
+    string? RuleUid = null,
+    string? ExternalGlCode = null,
+    string? SupplierAbn = null,
+    decimal PersonalUsePct = 0m,
+    DateTime? UpdatedUtc = null);
 
 public sealed class AllocationRuleInput
 {
@@ -294,6 +304,11 @@ public sealed class AllocationRuleInput
     public decimal? AmountMax { get; set; }
     public bool IsActive { get; set; } = true;
     public bool IsPractice { get; set; }
+    public string? ExternalGlCode { get; set; }
+    public string? SupplierAbn { get; set; }
+    public decimal PersonalUsePct { get; set; }
+    public string? RuleUid { get; set; }
+    public DateTime? UpdatedUtc { get; set; }
 }
 
 public sealed record RulePreviewMatch(UnallocatedLine Line, AllocationRule Rule);
@@ -334,7 +349,12 @@ public sealed class AllocationRuleService(
                 Db.Int(r, "iHitCount") ?? 0,
                 Db.Timestamp(r, "dtmLastUsed"),
                 false,
-                Db.Int(r, "iAccountNumber")))
+                Db.Int(r, "iAccountNumber"),
+                Db.Str(r, "strRuleUid") is { Length: > 0 } uid ? uid : null,
+                null,
+                Db.Str(r, "strSupplierAbn") is { Length: > 0 } abn ? abn : null,
+                Db.Dec(r, "dblPersonalUsePct") ?? 0m,
+                Db.Timestamp(r, "dtmUpdatedUtc")))
             .Where(r => r.RuleId > 0)
             .ToList();
 
@@ -369,7 +389,12 @@ public sealed class AllocationRuleService(
                 Db.Int(r, "iSortOrder") ?? 100,
                 Db.Bool(r, "bIsActive") ?? true,
                 Db.Int(r, "iHitCount") ?? 0,
-                Db.Timestamp(r, "dtmLastUsed")))
+                Db.Timestamp(r, "dtmLastUsed"),
+                Db.Str(r, "strRuleUid") is { Length: > 0 } uid ? uid : null,
+                Db.Str(r, "strExternalGlCode") is { Length: > 0 } gl ? gl : null,
+                Db.Str(r, "strSupplierAbn") is { Length: > 0 } abn ? abn : null,
+                Db.Dec(r, "dblPersonalUsePct") ?? 0m,
+                Db.Timestamp(r, "dtmUpdatedUtc")))
             .Where(r => r.RuleId > 0)
             .ToList();
 
@@ -418,7 +443,12 @@ public sealed class AllocationRuleService(
                 p.HitCount,
                 p.LastUsed,
                 IsPractice: true,
-                AccountNumber: p.AccountNumber));
+                AccountNumber: p.AccountNumber,
+                RuleUid: p.RuleUid,
+                ExternalGlCode: p.ExternalGlCode,
+                SupplierAbn: p.SupplierAbn,
+                PersonalUsePct: p.PersonalUsePct,
+                UpdatedUtc: p.UpdatedUtc));
         }
         return resolved;
     }
@@ -462,10 +492,18 @@ public sealed class AllocationRuleService(
             row = await con.QuerySingleOrDefaultAsync<(string? Result, int? RuleId)>("uspSaveAllocationRule",
                 SaveParameters(portfolioId, input), commandType: CommandType.StoredProcedure);
         }
-        catch (SqlException ex) when (ex.Number == 8144) // Too many args on pre-v2 proc
+        catch (SqlException ex) when (ex.Number == 8144) // Too many args on pre-sync or pre-v2 proc
         {
-            row = await con.QuerySingleOrDefaultAsync<(string? Result, int? RuleId)>("uspSaveAllocationRule",
-                SaveParametersLegacy(portfolioId, input), commandType: CommandType.StoredProcedure);
+            try
+            {
+                row = await con.QuerySingleOrDefaultAsync<(string? Result, int? RuleId)>("uspSaveAllocationRule",
+                    SaveParametersV2(portfolioId, input), commandType: CommandType.StoredProcedure);
+            }
+            catch (SqlException ex2) when (ex2.Number == 8144)
+            {
+                row = await con.QuerySingleOrDefaultAsync<(string? Result, int? RuleId)>("uspSaveAllocationRule",
+                    SaveParametersLegacy(portfolioId, input), commandType: CommandType.StoredProcedure);
+            }
         }
 
         var res = ProcResult.From(row.Result, "Success", row.RuleId);
@@ -484,6 +522,31 @@ public sealed class AllocationRuleService(
 
     /// <summary>The tax code and v2 fields are sent cleanly; calling SaveParameters works with the upgraded uspSaveAllocationRule.</summary>
     public static DynamicParameters SaveParameters(int portfolioId, AllocationRuleInput input)
+    {
+        var p = new DynamicParameters(new
+        {
+            iUserId = portfolioId,
+            iRuleID = input.RuleId,
+            strContains = input.Contains?.Trim() ?? "",
+            strDirection = RuleDirection.All.Contains(input.Direction) ? input.Direction : RuleDirection.Any,
+            iAccountID = input.AccountId,
+            strDescription = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description.Trim(),
+            iSortOrder = input.SortOrder,
+            strContainsAll = string.IsNullOrWhiteSpace(input.ContainsAll) ? null : input.ContainsAll.Trim(),
+            strNotContains = string.IsNullOrWhiteSpace(input.NotContains) ? null : input.NotContains.Trim(),
+            dblAmountMin = input.AmountMin,
+            dblAmountMax = input.AmountMax,
+            bIsActive = input.IsActive,
+            strSupplierAbn = string.IsNullOrWhiteSpace(input.SupplierAbn) ? null : input.SupplierAbn.Trim(),
+            dblPersonalUsePct = Math.Clamp(input.PersonalUsePct, 0m, 100m),
+            strRuleUid = string.IsNullOrWhiteSpace(input.RuleUid) ? null : input.RuleUid.Trim().ToLowerInvariant(),
+        });
+        if (input.TaxCodeId is > 0)
+            p.Add("iTaxCodeID", input.TaxCodeId);
+        return p;
+    }
+
+    private static DynamicParameters SaveParametersV2(int portfolioId, AllocationRuleInput input)
     {
         var p = new DynamicParameters(new
         {
@@ -572,23 +635,52 @@ public sealed class AllocationRuleService(
         await using var con = db.Create();
         try
         {
-            var row = await con.QuerySingleOrDefaultAsync<(string? Result, int? RuleId)>("uspSavePracticeAllocationRule", new
+            (string? Result, int? RuleId) row;
+            try
             {
-                iOwnerLoginID = ownerLoginId,
-                iPracticeRuleID = input.RuleId,
-                strContains = input.Contains?.Trim() ?? "",
-                strDirection = RuleDirection.All.Contains(input.Direction) ? input.Direction : RuleDirection.Any,
-                iAccountNumber = accountNumber,
-                strAccountName = accountName,
-                strTaxCode = string.IsNullOrWhiteSpace(taxCode) ? null : taxCode.Trim().ToUpperInvariant(),
-                strDescription = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description.Trim(),
-                iSortOrder = input.SortOrder,
-                strContainsAll = string.IsNullOrWhiteSpace(input.ContainsAll) ? null : input.ContainsAll.Trim(),
-                strNotContains = string.IsNullOrWhiteSpace(input.NotContains) ? null : input.NotContains.Trim(),
-                dblAmountMin = input.AmountMin,
-                dblAmountMax = input.AmountMax,
-                bIsActive = input.IsActive,
-            }, commandType: CommandType.StoredProcedure);
+                row = await con.QuerySingleOrDefaultAsync<(string? Result, int? RuleId)>("uspSavePracticeAllocationRule", new
+                {
+                    iOwnerLoginID = ownerLoginId,
+                    iPracticeRuleID = input.RuleId,
+                    strContains = input.Contains?.Trim() ?? "",
+                    strDirection = RuleDirection.All.Contains(input.Direction) ? input.Direction : RuleDirection.Any,
+                    iAccountNumber = accountNumber,
+                    strAccountName = accountName,
+                    strTaxCode = string.IsNullOrWhiteSpace(taxCode) ? null : taxCode.Trim().ToUpperInvariant(),
+                    strDescription = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description.Trim(),
+                    iSortOrder = input.SortOrder,
+                    strContainsAll = string.IsNullOrWhiteSpace(input.ContainsAll) ? null : input.ContainsAll.Trim(),
+                    strNotContains = string.IsNullOrWhiteSpace(input.NotContains) ? null : input.NotContains.Trim(),
+                    dblAmountMin = input.AmountMin,
+                    dblAmountMax = input.AmountMax,
+                    bIsActive = input.IsActive,
+                    strExternalGlCode = string.IsNullOrWhiteSpace(input.ExternalGlCode) ? null : input.ExternalGlCode.Trim(),
+                    strSupplierAbn = string.IsNullOrWhiteSpace(input.SupplierAbn) ? null : input.SupplierAbn.Trim(),
+                    dblPersonalUsePct = Math.Clamp(input.PersonalUsePct, 0m, 100m),
+                    strRuleUid = string.IsNullOrWhiteSpace(input.RuleUid) ? null : input.RuleUid.Trim().ToLowerInvariant(),
+                    dtmUpdatedUtc = input.UpdatedUtc,
+                }, commandType: CommandType.StoredProcedure);
+            }
+            catch (SqlException ex) when (ex.Number == 8144)
+            {
+                row = await con.QuerySingleOrDefaultAsync<(string? Result, int? RuleId)>("uspSavePracticeAllocationRule", new
+                {
+                    iOwnerLoginID = ownerLoginId,
+                    iPracticeRuleID = input.RuleId,
+                    strContains = input.Contains?.Trim() ?? "",
+                    strDirection = RuleDirection.All.Contains(input.Direction) ? input.Direction : RuleDirection.Any,
+                    iAccountNumber = accountNumber,
+                    strAccountName = accountName,
+                    strTaxCode = string.IsNullOrWhiteSpace(taxCode) ? null : taxCode.Trim().ToUpperInvariant(),
+                    strDescription = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description.Trim(),
+                    iSortOrder = input.SortOrder,
+                    strContainsAll = string.IsNullOrWhiteSpace(input.ContainsAll) ? null : input.ContainsAll.Trim(),
+                    strNotContains = string.IsNullOrWhiteSpace(input.NotContains) ? null : input.NotContains.Trim(),
+                    dblAmountMin = input.AmountMin,
+                    dblAmountMax = input.AmountMax,
+                    bIsActive = input.IsActive,
+                }, commandType: CommandType.StoredProcedure);
+            }
             return ProcResult.From(row.Result, "Success", row.RuleId);
         }
         catch (SqlException ex) when (ex.Number is 208 or 2812)
@@ -648,6 +740,8 @@ public sealed class AllocationRuleService(
             AmountMax = rule.AmountMax,
             IsActive = rule.IsActive,
             IsPractice = true,
+            SupplierAbn = rule.SupplierAbn,
+            PersonalUsePct = rule.PersonalUsePct,
         };
         return await SavePracticeRuleAsync(ownerLoginId, input, num, nameOnly, rule.TaxCode);
     }
@@ -674,6 +768,8 @@ public sealed class AllocationRuleService(
             AmountMin = rule.AmountMin,
             AmountMax = rule.AmountMax,
             IsActive = rule.IsActive,
+            SupplierAbn = rule.SupplierAbn,
+            PersonalUsePct = rule.PersonalUsePct,
         };
         return await SaveAsync(portfolioId, input, actorUserId);
     }

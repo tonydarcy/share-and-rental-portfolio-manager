@@ -316,6 +316,7 @@ public static class BackupPlan
         ["tblShareGroups"] = "site-wide index lists",
         ["tblCpiIndex"] = "site-wide ABS CPI reference table seeded by migration",
         ["tblPracticeAllocationRule"] = "a login's shared practice rules library across portfolios",
+        ["tblPracticeRuleAccountMap"] = "a login's external GL code to SPM account number mapping for practice rules sync",
         ["tblBankUndoBatch"] = "audit/undo history of one site",
         ["tblBankUndoItem"] = "audit/undo history of one site",
         ["tblProfitSummary"] = "old working table",

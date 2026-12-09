@@ -735,6 +735,11 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
 - `2026-12-08-04-bank-undo-batches.sql`: Unified 1-click safe Undo for bank coding (inline, bulk, rules and MCP) and
   rule edits. Adds `tblBankUndoBatch`, `tblBankUndoItem`, `uspUndoBankAllocation` (checks optimistic concurrency,
   locked periods and bank reconciliations before restoring a line to Unallocated) and batch helper procedures.
+- `2026-12-10-01-global-rules-sync.sql`: Accounting > Allocation rules (Sync global rules). Adds `strRuleUid`,
+  `strSupplierAbn`, `dblPersonalUsePct`, `dtmUpdatedUtc` (plus `strExternalGlCode` on `tblPracticeAllocationRule`)
+  for parity with EzyAcc, plus `tblPracticeRuleAccountMap` and `uspGetPracticeRuleAccountMaps`,
+  `uspSavePracticeRuleAccountMap` and `uspDeletePracticeRuleAccountMap` so Practice / Global bank rules sync cleanly
+  across separate instances without ever sharing client data.
 
 ## API and MCP server
 

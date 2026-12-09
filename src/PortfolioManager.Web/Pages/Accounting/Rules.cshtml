@@ -8,7 +8,9 @@
 
 <div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom gap-2">
     <h1 class="h2 mb-0">Allocation rules</h1>
-    <div class="d-flex gap-2">
+    <div class="d-flex gap-2 flex-wrap">
+        <a asp-page-handler="ExportPracticeRules" class="btn btn-sm btn-outline-primary" title="Download your Practice rules (no client data) as JSON to sync with EzyAcc">Export practice rules (JSON)</a>
+        <a href="#rules-sync" class="btn btn-sm btn-outline-secondary">Sync with EzyAcc</a>
         <a asp-page="/Accounting/Unallocated" class="btn btn-sm btn-outline-secondary">Unallocated transactions</a>
     </div>
 </div>
@@ -103,6 +105,14 @@
                             @if (r.Description is { Length: > 0 } desc)
                             {
                                 <div class="small text-muted">→ @desc</div>
+                            }
+                            @if (r.SupplierAbn is { Length: > 0 } || r.PersonalUsePct > 0 || r.ExternalGlCode is { Length: > 0 })
+                            {
+                                <div class="small text-muted">
+                                    @if (r.ExternalGlCode is { Length: > 0 } gl) { <span class="me-2">GL: @gl</span> }
+                                    @if (r.SupplierAbn is { Length: > 0 } abn) { <span class="me-2">ABN: @abn</span> }
+                                    @if (r.PersonalUsePct > 0) { <span>Personal use: @r.PersonalUsePct.ToString("0.##")%</span> }
+                                </div>
                             }
                         </td>
                         <td class="small">@RuleDirection.Label(r.Direction)</td>
@@ -239,6 +249,18 @@
                     <label asp-for="Input.Description" class="form-label small mb-1">Allocation description (optional)</label>
                     <input asp-for="Input.Description" class="form-control form-control-sm" maxlength="500" placeholder="Leave blank to keep the bank's description" />
                 </div>
+                <div class="col-md-4">
+                    <label asp-for="Input.SupplierAbn" class="form-label small mb-1">Supplier ABN (optional)</label>
+                    <input asp-for="Input.SupplierAbn" class="form-control form-control-sm" maxlength="20" placeholder="e.g. 33 051 775 556" />
+                </div>
+                <div class="col-md-4">
+                    <label asp-for="Input.PersonalUsePct" class="form-label small mb-1">Personal use %</label>
+                    <input asp-for="Input.PersonalUsePct" type="number" step="0.01" min="0" max="100" class="form-control form-control-sm" />
+                </div>
+                <div class="col-md-4">
+                    <label asp-for="Input.ExternalGlCode" class="form-label small mb-1">External GL code (EzyAcc / HandiLedger)</label>
+                    <input asp-for="Input.ExternalGlCode" class="form-control form-control-sm" maxlength="20" placeholder="Optional e.g. 3910" />
+                </div>
                 <div class="col-md-6 d-flex flex-wrap gap-3 pt-1">
                     <div class="form-check">
                         <input asp-for="Input.IsActive" class="form-check-input" />
@@ -329,5 +351,202 @@
                 }
             </div>
         </div>
+    </div>
+</div>
+
+<div id="rules-sync" class="card shadow-sm mt-4">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+            <h2 class="h5 mb-0">Sync global rules (EzyAcc ↔ Share Portfolio Manager)</h2>
+            <div class="small text-muted">Exports and imports only shared Practice / Global rules — never any client or portfolio data.</div>
+        </div>
+        <a asp-page-handler="ExportPracticeRules" class="btn btn-sm btn-outline-primary">Download Practice rules JSON (@Model.PracticeRuleCount)</a>
+    </div>
+    <div class="card-body">
+        @if (Model.SyncError is { Length: > 0 } syncErr)
+        {
+            <div class="alert alert-danger py-2 small">@syncErr</div>
+        }
+
+        <div class="row g-4">
+            <div class="col-lg-7">
+                <form method="post" asp-page-handler="PreviewSync" enctype="multipart/form-data" class="row g-2">
+                    <input type="hidden" name="Scope" value="@Model.Scope" />
+                    <input type="hidden" name="Search" value="@Model.Search" />
+                    <div class="col-12">
+                        <label asp-for="SyncFile" class="form-label small mb-1">Upload rules JSON file (from EzyAcc or another Share Portfolio Manager instance)</label>
+                        <input asp-for="SyncFile" type="file" accept=".json,application/json" class="form-control form-control-sm" />
+                    </div>
+                    <div class="col-12">
+                        <label asp-for="SyncJson" class="form-label small mb-1">Or paste JSON directly</label>
+                        <textarea asp-for="SyncJson" rows="4" class="form-control form-control-sm font-monospace" placeholder='{"format":"bank-allocation-rules-sync","schemaVersion":"1.0","rules":[...]}'></textarea>
+                    </div>
+                    <div class="col-12 d-flex gap-2">
+                        <button type="submit" class="btn btn-sm btn-primary">Preview sync diff</button>
+                    </div>
+                </form>
+            </div>
+
+            <div class="col-lg-5">
+                <h3 class="h6">External GL code → SPM account map</h3>
+                <p class="small text-muted mb-2">Map EzyAcc / HandiLedger GL codes once so synced rules land on the right SPM account automatically.</p>
+                <form method="post" asp-page-handler="SaveAccountMap" class="row g-2 align-items-end mb-3">
+                    <input type="hidden" name="Scope" value="@Model.Scope" />
+                    <input type="hidden" name="Search" value="@Model.Search" />
+                    <input type="hidden" name="SyncJson" value="@Model.SyncJson" />
+                    <div class="col-4">
+                        <label asp-for="MapGlCode" class="form-label small mb-1">External GL</label>
+                        <input asp-for="MapGlCode" class="form-control form-control-sm" maxlength="20" placeholder="e.g. 3910" required />
+                    </div>
+                    <div class="col-8">
+                        <label asp-for="MapAccountId" class="form-label small mb-1">SPM account</label>
+                        <select asp-for="MapAccountId" class="form-select form-select-sm" required>
+                            <option value="">-- Choose account --</option>
+                            @foreach (var a in Model.Accounts)
+                            {
+                                <option value="@a.AccountId">@a.DisplayName</option>
+                            }
+                        </select>
+                    </div>
+                    @if (Model.TaxCodes.Count > 0)
+                    {
+                        <div class="col-7">
+                            <label asp-for="MapTaxCodeId" class="form-label small mb-1">Default @Model.TaxName</label>
+                            <select asp-for="MapTaxCodeId" class="form-select form-select-sm">
+                                <option value="">None / keep incoming</option>
+                                @foreach (var c in Model.TaxCodes)
+                                {
+                                    <option value="@c.TaxCodeId">@c.Display</option>
+                                }
+                            </select>
+                        </div>
+                    }
+                    <div class="@(Model.TaxCodes.Count > 0 ? "col-5" : "col-12")">
+                        <button type="submit" class="btn btn-sm btn-outline-primary w-100">Save map</button>
+                    </div>
+                </form>
+
+                @if (Model.AccountMaps.Count > 0)
+                {
+                    <div class="table-responsive" style="max-height: 12rem;">
+                        <table class="table table-sm small mb-0">
+                            <thead class="table-light"><tr><th>External GL</th><th>SPM Account</th><th>Tax</th><th></th></tr></thead>
+                            <tbody>
+                                @foreach (var m in Model.AccountMaps)
+                                {
+                                    <tr>
+                                        <td class="font-monospace">@m.ExternalGlCode</td>
+                                        <td>@m.AccountNumber@(m.AccountName is { Length: > 0 } n ? $" - {n}" : "")</td>
+                                        <td>@(m.TaxCode ?? "")</td>
+                                        <td class="text-end">
+                                            <form method="post" asp-page-handler="DeleteAccountMap" asp-route-externalGlCode="@m.ExternalGlCode" class="d-inline">
+                                                <input type="hidden" name="Scope" value="@Model.Scope" />
+                                                <input type="hidden" name="Search" value="@Model.Search" />
+                                                <button type="submit" class="btn btn-sm btn-link text-danger p-0">Remove</button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </div>
+
+        @if (Model.SyncPreview is { } prev)
+        {
+            <hr class="my-3" />
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <div class="d-flex flex-wrap gap-2 align-items-center small">
+                    <strong>Preview from @prev.SourceApp</strong>
+                    <span class="badge text-bg-success">@prev.NewCount new</span>
+                    <span class="badge text-bg-primary">@prev.UpdateCount update</span>
+                    <span class="badge text-bg-warning">@prev.ConflictCount conflict</span>
+                    <span class="badge text-bg-secondary">@prev.UnchangedCount unchanged</span>
+                    @if (prev.UnmappedCount > 0)
+                    {
+                        <span class="badge text-bg-danger">@prev.UnmappedCount unmapped</span>
+                    }
+                </div>
+                <form method="post" asp-page-handler="ApplySync" class="d-flex align-items-center gap-2">
+                    <input type="hidden" name="Scope" value="@Model.Scope" />
+                    <input type="hidden" name="Search" value="@Model.Search" />
+                    <input type="hidden" name="SyncJson" value="@Model.SyncJson" />
+                    @if (prev.ConflictCount > 0)
+                    {
+                        <div class="form-check form-check-inline mb-0 small">
+                            <input asp-for="OverwriteConflicts" class="form-check-input" />
+                            <label asp-for="OverwriteConflicts" class="form-check-label">Overwrite newer local conflicts</label>
+                        </div>
+                    }
+                    <button type="submit" class="btn btn-sm btn-success" disabled="@(prev.NewCount == 0 && prev.UpdateCount == 0 && prev.ConflictCount == 0)">
+                        Apply sync
+                    </button>
+                </form>
+            </div>
+
+            @if (prev.UnmappedGlCodes.Count > 0)
+            {
+                <div class="alert alert-warning py-2 small">
+                    <strong>Unmapped external GL codes:</strong>
+                    @foreach (var u in prev.UnmappedGlCodes)
+                    {
+                        <span class="badge text-bg-light text-dark border me-1">@u.ExternalGlCode@(u.SampleAccountName is { Length: > 0 } sn ? $" ({sn})" : "") × @u.RuleCount</span>
+                    }
+                    <div class="mt-1">Map them using the form above and the preview will refresh automatically.</div>
+                </div>
+            }
+
+            <div class="table-responsive" style="max-height: 20rem;">
+                <table class="table table-sm small align-middle mb-0">
+                    <thead class="table-light">
+                        <tr><th>Action</th><th>Words</th><th>Side</th><th>External GL → SPM Account</th><th>Details</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in prev.Items)
+                        {
+                            var badgeClass = item.Action switch
+                            {
+                                RuleSyncAction.New => "text-bg-success",
+                                RuleSyncAction.Update => "text-bg-primary",
+                                RuleSyncAction.Conflict => "text-bg-warning",
+                                RuleSyncAction.Unmapped => "text-bg-danger",
+                                _ => "text-bg-secondary",
+                            };
+                            <tr>
+                                <td><span class="badge @badgeClass">@item.Action</span></td>
+                                <td>
+                                    <span class="fw-semibold">@string.Join(" + ", item.Incoming.Words)</span>
+                                    @if (item.Incoming.NotWords.Count > 0)
+                                    {
+                                        <span class="text-danger ms-1">NOT: @string.Join(", ", item.Incoming.NotWords)</span>
+                                    }
+                                </td>
+                                <td>@item.Incoming.Direction</td>
+                                <td>
+                                    @if (item.Incoming.ExternalGlCode is { Length: > 0 } gl)
+                                    {
+                                        <span class="font-monospace">@gl</span><span> → </span>
+                                    }
+                                    @if (item.ResolvedAccountNumber is { } an)
+                                    {
+                                        <strong>@an</strong>@(item.ResolvedAccountName is { Length: > 0 } aname ? $" - {aname}" : "")
+                                        @if (item.ResolvedTaxCode is { Length: > 0 } tc) { <span class="text-muted"> (@tc)</span> }
+                                    }
+                                    else
+                                    {
+                                        <span class="text-danger">Unmapped</span>
+                                    }
+                                </td>
+                                <td class="text-muted">
+                                    @(item.Changes.Count > 0 ? string.Join("; ", item.Changes) : item.Reason)
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
     </div>
 </div>

@@ -90,6 +90,24 @@ public sealed partial class AgentTools
             true, new ToolSchema().Portfolio()
                 .String("batchKey", "Batch key from list_undo_batches, allocate_bank_transaction, allocate_bank_transactions_bulk or apply_allocation_rules", required: true).Build(),
             UndoBatch),
+
+        new("export_practice_rules_sync", "Export Practice rules as portable sync JSON",
+            "Exports the signed-in user's shared Practice allocation rules (never any client/portfolio data) in the unified bank-allocation-rules-sync JSON format compatible with EzyAcc.",
+            false, new ToolSchema().Portfolio().Build(),
+            ExportPracticeRulesSync),
+
+        new("preview_practice_rules_sync", "Preview importing global/practice rules JSON",
+            "Dry-run preview comparing an incoming bank-allocation-rules-sync JSON bundle (from EzyAcc or another Share Portfolio Manager instance) against your Practice rules, reporting New, Update, Conflict, Unchanged and Unmapped GL codes.",
+            false, new ToolSchema().Portfolio()
+                .String("bundleJson", "JSON string in bank-allocation-rules-sync format", required: true).Build(),
+            PreviewPracticeRulesSync),
+
+        new("apply_practice_rules_sync", "Apply global/practice rules sync JSON",
+            "Imports New and Updated global/practice rules from a bank-allocation-rules-sync JSON bundle into your Practice rules library. Unmapped GL codes are skipped; local conflicts are skipped unless overwriteConflicts is true.",
+            true, new ToolSchema().Portfolio()
+                .String("bundleJson", "JSON string in bank-allocation-rules-sync format", required: true)
+                .Bool("overwriteConflicts", "Overwrite local practice rules that were updated more recently than the incoming bundle (default false)").Build(),
+            ApplyPracticeRulesSync),
     ];
 
     private static async Task<object?> ListAllocationRules(AgentCall c)
@@ -338,5 +356,38 @@ public sealed partial class AgentTools
             res.Restored,
             res.Skipped,
         };
+    }
+
+    private static async Task<object?> ExportPracticeRulesSync(AgentCall c)
+    {
+        var bundle = await c.Service<GlobalRuleSyncService>().ExportAsync(c.Caller.UserId, c.PortfolioId);
+        return new
+        {
+            bundle.Format,
+            bundle.SchemaVersion,
+            bundle.SourceApp,
+            bundle.ExportedAtUtc,
+            Count = bundle.Rules.Count,
+            Json = GlobalRuleSyncService.SerializeBundle(bundle),
+        };
+    }
+
+    private static async Task<object?> PreviewPracticeRulesSync(AgentCall c)
+    {
+        var json = c.String("bundleJson") ?? throw new AgentToolException(400, "bundleJson is required.");
+        var (bundle, error) = GlobalRuleSyncService.ParseBundle(json);
+        if (bundle is null)
+            throw new AgentToolException(400, error!);
+        return await c.Service<GlobalRuleSyncService>().PreviewImportAsync(c.Caller.UserId, c.PortfolioId, bundle);
+    }
+
+    private static async Task<object?> ApplyPracticeRulesSync(AgentCall c)
+    {
+        var json = c.String("bundleJson") ?? throw new AgentToolException(400, "bundleJson is required.");
+        var (bundle, error) = GlobalRuleSyncService.ParseBundle(json);
+        if (bundle is null)
+            throw new AgentToolException(400, error!);
+        var overwrite = c.Bool("overwriteConflicts", false);
+        return await c.Service<GlobalRuleSyncService>().ApplyImportAsync(c.Caller.UserId, c.PortfolioId, bundle, overwrite);
     }
 }
