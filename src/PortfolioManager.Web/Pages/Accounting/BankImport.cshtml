@@ -22,7 +22,7 @@
 <div class="card shadow-sm mb-3">
     <div class="card-body">
         <p class="mb-2">
-            Upload a QIF or OFX statement exported from your bank's internet banking for <strong>@Model.Portfolio.Name</strong>.
+            Upload a QIF, OFX or CSV statement (including Australian BankLink CSV) exported from your bank for <strong>@Model.Portfolio.Name</strong>.
             Each transaction is posted between the account you choose and <strong>Bank Import Suspense</strong>; you then allocate
             it to an account, payout or trade on the <a asp-page="/Accounting/Unallocated">Unallocated</a> page.
         </p>
@@ -52,8 +52,8 @@
                 </div>
                 <div class="col-md-5">
                     <label asp-for="Upload" class="form-label">Statement file</label>
-                    <input asp-for="Upload" type="file" accept=".qif,.ofx,.qfx" class="form-control" required />
-                    <div class="form-text">.qif, .ofx or .qfx</div>
+                    <input asp-for="Upload" type="file" accept=".qif,.ofx,.qfx,.csv" class="form-control" required />
+                    <div class="form-text">.qif, .ofx, .qfx or .csv (including BankLink)</div>
                 </div>
                 <div class="col-md-2 mb-md-4">
                     <button type="submit" class="btn btn-primary w-100">Preview</button>

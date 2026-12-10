@@ -174,7 +174,7 @@ public class BankStatementParserTests
     public void A_file_with_no_transactions_or_of_another_kind_is_refused()
     {
         Assert.NotNull(BankStatementParser.Parse("!Type:Bank\n", "x.qif").FileError);
-        Assert.NotNull(BankStatementParser.Parse("Date,Amount\n1/1/2026,5", "x.csv").FileError);
+        Assert.NotNull(BankStatementParser.Parse("Not a statement at all", "x.txt").FileError);
         Assert.NotNull(BankStatementParser.Parse("<OFX></OFX>", "x.ofx").FileError);
     }
 
@@ -183,10 +183,48 @@ public class BankStatementParserTests
     [InlineData(100, "a.QIF", false)]
     [InlineData(100, "a.ofx", false)]
     [InlineData(100, "a.qfx", false)]
-    [InlineData(100, "a.csv", true)]
+    [InlineData(100, "a.csv", false)]
+    [InlineData(100, "a.pdf", true)]
     [InlineData(3 * 1024 * 1024, "a.ofx", true)]
     public void Checks_the_upload(long length, string name, bool refused) =>
         Assert.Equal(refused, BankStatementParser.CheckFile(length, name) is not null);
+
+    [Fact]
+    public void Reads_a_headerless_banklink_csv_statement()
+    {
+        const string csv = """
+            062000-12345678,15/10/2026,DR,REF01,,-85.50,BUNNINGS,HARDWARE,7.77,GST,1,3620,"BUNNINGS WAREHOUSE ALEXANDRIA",,CLIENT1,1420.50
+            062000-12345678,16/10/2026,CR,INV99,,1100.00,ACME PTY LTD,INVOICE 99,100.00,GST,1,0200,,,CLIENT1,2520.50
+            """;
+
+        var statement = BankStatementParser.Parse(csv, "banklink.csv");
+        Assert.Null(statement.FileError);
+        Assert.Equal("BankLink CSV", statement.Format);
+        Assert.Equal(2, statement.ValidCount);
+        Assert.Equal(new DateOnly(2026, 10, 15), statement.Lines[0].Transaction!.Date);
+        Assert.Equal(-85.50m, statement.Lines[0].Transaction!.Amount);
+        Assert.Equal("BUNNINGS WAREHOUSE ALEXANDRIA", statement.Lines[0].Transaction!.Description);
+        Assert.Equal(1100m, statement.Lines[1].Transaction!.Amount);
+        Assert.Equal("ACME PTY LTD INVOICE 99 INV99", statement.Lines[1].Transaction!.Description);
+    }
+
+    [Fact]
+    public void Reads_a_standard_bank_csv_with_debit_and_credit_columns()
+    {
+        const string csv = """
+            Date,Description,Debit,Credit,Balance
+            15/10/2026,"TELSTRA DIRECT DEBIT",89.00,,1000.00
+            16/10/2026,"CLIENT PAYMENT",,550.00,1550.00
+            """;
+
+        var statement = BankStatementParser.Parse(csv, "statement.csv");
+        Assert.Null(statement.FileError);
+        Assert.Equal("CSV", statement.Format);
+        Assert.Equal(2, statement.ValidCount);
+        Assert.Equal(-89.00m, statement.Lines[0].Transaction!.Amount);
+        Assert.Equal("TELSTRA DIRECT DEBIT", statement.Lines[0].Transaction!.Description);
+        Assert.Equal(550.00m, statement.Lines[1].Transaction!.Amount);
+    }
 
     [Fact]
     public void Decodes_utf8_and_falls_back_to_latin1()

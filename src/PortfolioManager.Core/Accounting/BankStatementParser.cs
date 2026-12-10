@@ -28,9 +28,10 @@ public sealed record BankStatement(string Format, IReadOnlyList<BankStatementLin
 }
 
 /// <summary>
-/// Reads QIF and OFX (also QFX) bank statements, as ImportBankStatement.aspx did:
+/// Reads QIF, OFX (also QFX) and CSV (including Australian BankLink CSV and standard bank exports) statements:
 /// QIF records end with ^ and use D (date), T or U (amount), P (payee), M (memo) and L (category);
-/// OFX has a STMTTRN block per transaction with DTPOSTED, TRNAMT, NAME and MEMO.
+/// OFX has a STMTTRN block per transaction with DTPOSTED, TRNAMT, NAME and MEMO;
+/// CSV handles BankLink 13-16 column exports (headered or headerless) and standard bank CSVs.
 /// </summary>
 public static class BankStatementParser
 {
@@ -38,17 +39,17 @@ public static class BankStatementParser
     public const int MaxTransactions = 5000;
     public const int MaxDescription = 500;
 
-    public static readonly IReadOnlyList<string> Extensions = [".qif", ".ofx", ".qfx"];
+    public static readonly IReadOnlyList<string> Extensions = [".qif", ".ofx", ".qfx", ".csv"];
 
     public static string? CheckFile(long length, string? fileName)
     {
         if (length <= 0)
-            return "Choose a QIF or OFX statement file to upload.";
+            return "Choose a QIF, OFX or CSV statement file to upload.";
         if (length > MaxFileBytes)
             return $"The file is too large. The limit is {MaxFileBytes / (1024 * 1024)} MB; export a shorter period.";
         var ext = Path.GetExtension(fileName ?? "").ToLowerInvariant();
         if (!Extensions.Contains(ext))
-            return "The file must be a .qif or .ofx (or .qfx) bank statement.";
+            return "The file must be a .qif, .ofx (or .qfx) or .csv bank statement.";
         return null;
     }
 
@@ -75,11 +76,211 @@ public static class BankStatementParser
             return ParseQif(text);
         if (LooksLikeOfx(head) || ext is ".ofx" or ".qfx")
             return ParseOfx(text);
-        return BankStatement.Failed("This doesn't look like a QIF or OFX bank statement.");
+        if (ext == ".csv" || LooksLikeBankCsv(head))
+            return ParseCsv(text);
+        return BankStatement.Failed("This doesn't look like a QIF, OFX or CSV bank statement.");
     }
 
     private static bool LooksLikeOfx(string head) =>
         head.Contains("OFXHEADER", StringComparison.OrdinalIgnoreCase) || head.Contains("<OFX", StringComparison.OrdinalIgnoreCase);
+
+    private static bool LooksLikeBankCsv(string head)
+    {
+        var nl = head.IndexOfAny(['\r', '\n']);
+        var firstLine = nl >= 0 ? head[..nl] : head;
+        var cols = SplitCsvLine(firstLine);
+        if (cols.Count < 3)
+            return false;
+        // Header row containing date + amount/debit/credit
+        var lower = cols.Select(c => c.Trim().ToLowerInvariant()).ToList();
+        if (lower.Any(c => c.Contains("date")) && lower.Any(c => c.Contains("amount") || c.Contains("debit") || c.Contains("credit")))
+            return true;
+        // Headerless BankLink (13-16 cols: Account, Date, Type, Ref, Analysis, Amount, ...)
+        if (cols.Count >= 13 && ParseDate(cols[1]) is not null && ParseAmount(cols[5]) is not null)
+            return true;
+        // Headerless 3-4 col Australian bank CSV (Date, Amount, Description[, Balance])
+        return cols.Count is 3 or 4 && ParseDate(cols[0]) is not null && ParseAmount(cols[1]) is not null;
+    }
+
+    /// <summary>
+    /// Parses BankLink CSV (13-16 column headerless or headered format) and standard bank statement CSVs
+    /// (Date + Amount, or Date + Debit/Credit + Description/Narration).
+    /// </summary>
+    public static BankStatement ParseCsv(string text)
+    {
+        var rawLines = text.Replace("\r\n", "\n").Replace('\r', '\n')
+            .Split('\n')
+            .Where(l => !string.IsNullOrWhiteSpace(l))
+            .ToList();
+        if (rawLines.Count == 0)
+            return new BankStatement("CSV", [], "No transactions were found in the file.");
+
+        var firstCols = SplitCsvLine(rawLines[0]);
+        var lower = firstCols.Select(c => Regex.Replace(c.Trim().ToLowerInvariant(), @"[\s_\-]+", "")).ToList();
+
+        // Case 1: Header row present
+        var dateIdx = FindCol(lower, "date", "transactiondate", "txdate", "valuedate", "postdate", "effective date", "dtmdate");
+        var amtIdx = FindCol(lower, "amount", "curamount", "netamount", "value", "transactionamount");
+        var debitIdx = FindCol(lower, "debit", "debitamount", "withdrawal", "withdrawals", "moneyout", "payments", "out");
+        var creditIdx = FindCol(lower, "credit", "creditamount", "deposit", "deposits", "moneyin", "receipts", "in");
+
+        if (dateIdx >= 0 && (amtIdx >= 0 || debitIdx >= 0 || creditIdx >= 0))
+        {
+            var isBankLinkHeader = lower.Any(c => c is "otherparty" or "particulars" or "gstclass" or "strnarration" or "clientcode");
+            var narIdx = FindCol(lower, "narration", "strnarration", "description", "details", "memo", "transactiondescription", "particulars");
+            var otherIdx = FindCol(lower, "otherparty", "strotherparty", "payee", "merchant", "name");
+            var partIdx = FindCol(lower, "particulars", "strparticulars");
+            var refIdx = FindCol(lower, "reference", "strreference", "ref");
+
+            var lines = new List<BankStatementLine>();
+            for (var i = 1; i < rawLines.Count && lines.Count <= MaxTransactions; i++)
+            {
+                var cols = SplitCsvLine(rawLines[i]);
+                if (cols.All(string.IsNullOrWhiteSpace))
+                    continue;
+                var dateStr = GetCol(cols, dateIdx);
+                var amountStr = ResolveCsvAmount(cols, amtIdx, debitIdx, creditIdx);
+                var desc = JoinDistinct(GetCol(cols, narIdx), GetCol(cols, otherIdx), GetCol(cols, partIdx), GetCol(cols, refIdx));
+                lines.Add(Build(lines.Count + 1, dateStr, amountStr, desc));
+            }
+            return Result(isBankLinkHeader ? "BankLink CSV" : "CSV", lines);
+        }
+
+        // Case 2: Headerless BankLink CSV (13-16 columns: Account, Date, Type, Reference, Analysis, Amount, OtherParty, Particulars, GSTAmount, GSTClass, Quantity, Code, Narration, ...)
+        if (firstCols.Count >= 13 && ParseDate(firstCols[1]) is not null)
+        {
+            var lines = new List<BankStatementLine>();
+            for (var i = 0; i < rawLines.Count && lines.Count <= MaxTransactions; i++)
+            {
+                var cols = SplitCsvLine(rawLines[i]);
+                if (cols.Count < 6 || cols.All(string.IsNullOrWhiteSpace))
+                    continue;
+                var dateStr = GetCol(cols, 1);
+                var amountStr = GetCol(cols, 5);
+                var narration = GetCol(cols, 12);
+                var desc = !string.IsNullOrWhiteSpace(narration)
+                    ? narration!
+                    : JoinDistinct(GetCol(cols, 6), GetCol(cols, 7), GetCol(cols, 3));
+                lines.Add(Build(lines.Count + 1, dateStr, amountStr, desc));
+            }
+            return Result("BankLink CSV", lines);
+        }
+
+        // Case 3: Headerless 3-4 column Australian bank CSV (Date, Amount, Description[, Balance])
+        if (firstCols.Count is 3 or 4 && ParseDate(firstCols[0]) is not null && ParseAmount(firstCols[1]) is not null)
+        {
+            var lines = new List<BankStatementLine>();
+            for (var i = 0; i < rawLines.Count && lines.Count <= MaxTransactions; i++)
+            {
+                var cols = SplitCsvLine(rawLines[i]);
+                if (cols.Count < 3 || cols.All(string.IsNullOrWhiteSpace))
+                    continue;
+                lines.Add(Build(lines.Count + 1, GetCol(cols, 0), GetCol(cols, 1), GetCol(cols, 2) ?? ""));
+            }
+            return Result("CSV", lines);
+        }
+
+        return BankStatement.Failed("Could not recognise the CSV columns. Include a header row with Date, Amount (or Debit and Credit) and Description, or upload a BankLink CSV.");
+    }
+
+    private static int FindCol(IReadOnlyList<string> normalizedHeaders, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            var clean = Regex.Replace(name.ToLowerInvariant(), @"[\s_\-]+", "");
+            for (var i = 0; i < normalizedHeaders.Count; i++)
+            {
+                if (normalizedHeaders[i] == clean)
+                    return i;
+            }
+        }
+        return -1;
+    }
+
+    private static string? GetCol(IReadOnlyList<string> cols, int index) =>
+        index >= 0 && index < cols.Count ? cols[index].Trim() : null;
+
+    private static string? ResolveCsvAmount(IReadOnlyList<string> cols, int amtIdx, int debitIdx, int creditIdx)
+    {
+        if (amtIdx >= 0 && GetCol(cols, amtIdx) is { Length: > 0 } direct)
+            return direct;
+        var debitRaw = GetCol(cols, debitIdx);
+        var creditRaw = GetCol(cols, creditIdx);
+        var hasDebit = !string.IsNullOrWhiteSpace(debitRaw) && ParseAmount(debitRaw!) is { } d && d != 0;
+        var hasCredit = !string.IsNullOrWhiteSpace(creditRaw) && ParseAmount(creditRaw!) is { } c && c != 0;
+        if (hasDebit && !hasCredit)
+        {
+            var v = Math.Abs(ParseAmount(debitRaw!)!.Value);
+            return (-v).ToString("0.00", CultureInfo.InvariantCulture);
+        }
+        if (hasCredit && !hasDebit)
+        {
+            var v = Math.Abs(ParseAmount(creditRaw!)!.Value);
+            return v.ToString("0.00", CultureInfo.InvariantCulture);
+        }
+        if (hasDebit && hasCredit)
+        {
+            var net = Math.Abs(ParseAmount(creditRaw!)!.Value) - Math.Abs(ParseAmount(debitRaw!)!.Value);
+            return net.ToString("0.00", CultureInfo.InvariantCulture);
+        }
+        return debitRaw is { Length: > 0 } ? debitRaw : creditRaw;
+    }
+
+    private static string JoinDistinct(params string?[] parts)
+    {
+        var kept = new List<string>();
+        foreach (var p in parts)
+        {
+            var s = p?.Trim();
+            if (string.IsNullOrEmpty(s))
+                continue;
+            if (!kept.Any(k => k.Contains(s, StringComparison.OrdinalIgnoreCase)))
+                kept.Add(s);
+        }
+        return string.Join(" ", kept);
+    }
+
+    private static List<string> SplitCsvLine(string line)
+    {
+        var cols = new List<string>();
+        var sb = new StringBuilder();
+        var inQuotes = false;
+        for (var i = 0; i < line.Length; i++)
+        {
+            var ch = line[i];
+            if (inQuotes)
+            {
+                if (ch == '"' && i + 1 < line.Length && line[i + 1] == '"')
+                {
+                    sb.Append('"');
+                    i++;
+                }
+                else if (ch == '"')
+                {
+                    inQuotes = false;
+                }
+                else
+                {
+                    sb.Append(ch);
+                }
+            }
+            else if (ch == '"')
+            {
+                inQuotes = true;
+            }
+            else if (ch == ',')
+            {
+                cols.Add(sb.ToString());
+                sb.Clear();
+            }
+            else
+            {
+                sb.Append(ch);
+            }
+        }
+        cols.Add(sb.ToString());
+        return cols;
+    }
 
     public static BankStatement ParseQif(string text)
     {
