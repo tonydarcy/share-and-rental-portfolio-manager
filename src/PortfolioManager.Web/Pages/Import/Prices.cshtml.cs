@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using PortfolioManager.Core.Imports;
+using PortfolioManager.Core.Prices;
 using PortfolioManager.Web.Services;
 
 namespace PortfolioManager.Web.Pages.Import;
@@ -10,7 +11,11 @@ namespace PortfolioManager.Web.Pages.Import;
 [RequestFormLimits(MultipartBodyLengthLimit = CsvUpload.RequestLimit)]
 // Prices are shared by every portfolio and only site admins can upload them
 [AllowViewOnly]
-public class PricesModel(SiteAdmin admin, ImportService imports, ILogger<PricesModel> logger) : PageModel
+public class PricesModel(
+    SiteAdmin admin,
+    ImportService imports,
+    MarketReferenceSyncService refSync,
+    ILogger<PricesModel> logger) : PageModel
 {
     [BindProperty]
     public IFormFile? Upload { get; set; }
@@ -20,6 +25,30 @@ public class PricesModel(SiteAdmin admin, ImportService imports, ILogger<PricesM
 
     [BindProperty]
     public string? Data { get; set; }
+
+    [BindProperty]
+    public DateOnly? RefFrom { get; set; }
+
+    [BindProperty]
+    public DateOnly? RefTo { get; set; }
+
+    [BindProperty]
+    public string? RefSymbols { get; set; }
+
+    [BindProperty]
+    public bool RefIncludePrices { get; set; } = true;
+
+    [BindProperty]
+    public bool RefIncludeSecurities { get; set; } = true;
+
+    [BindProperty]
+    public bool RefIncludeCpi { get; set; } = true;
+
+    [BindProperty]
+    public bool RefIncludeTransitional { get; set; } = true;
+
+    [BindProperty]
+    public IFormFile? RefUpload { get; set; }
 
     public ImportPreview<SharePriceRow>? Preview { get; private set; }
 
@@ -89,5 +118,64 @@ public class PricesModel(SiteAdmin admin, ImportService imports, ILogger<PricesM
             return false;
         }
         return true;
+    }
+
+    public async Task<IActionResult> OnPostExportReferenceAsync(CancellationToken ct)
+    {
+        if (!admin.IsAdmin(User))
+            return Forbid();
+
+        var symbols = string.IsNullOrWhiteSpace(RefSymbols)
+            ? null
+            : RefSymbols.Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        var bundle = await refSync.ExportAsync(new MarketReferenceExportOptions
+        {
+            PricesFrom = RefFrom,
+            PricesTo = RefTo,
+            Symbols = symbols,
+            IncludePrices = RefIncludePrices,
+            IncludeSecurities = RefIncludeSecurities,
+            IncludeCpi = RefIncludeCpi,
+            IncludeTransitionalValuations = RefIncludeTransitional,
+        }, ct);
+
+        var json = MarketReferenceSyncService.SerializeBundle(bundle, indented: false);
+        var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+        return File(bytes, "application/json", $"market-reference-{DateTime.Today:yyyy-MM-dd}.json");
+    }
+
+    public async Task<IActionResult> OnPostImportReferenceAsync(CancellationToken ct)
+    {
+        if (!admin.IsAdmin(User))
+            return Forbid();
+
+        if (RefUpload is null || RefUpload.Length == 0)
+        {
+            ModelState.AddModelError(string.Empty, "Choose a market reference JSON file to import.");
+            return Page();
+        }
+        if (RefUpload.Length > 25 * 1024 * 1024)
+        {
+            ModelState.AddModelError(string.Empty, "That file is larger than 25 MB.");
+            return Page();
+        }
+
+        using var reader = new StreamReader(RefUpload.OpenReadStream());
+        var text = await reader.ReadToEndAsync(ct);
+        var (bundle, error) = MarketReferenceSyncService.ParseBundle(text);
+        if (bundle is null)
+        {
+            ModelState.AddModelError(string.Empty, error!);
+            return Page();
+        }
+
+        var res = await refSync.ImportAsync(bundle, ct);
+        var summary = $"Imported {res.PricesSaved:N0} prices, {res.SecuritiesSaved:N0} securities, {res.CpiSaved:N0} CPI quarters and {res.TransitionalValuationsSaved:N0} shared 30 Jun 2027 valuations.";
+        if (res.Errors.Count > 0)
+            TempData["Error"] = $"{summary} Warnings: {string.Join(" | ", res.Errors.Take(3))}";
+        else
+            TempData["Message"] = summary;
+        return RedirectToPage();
     }
 }

@@ -65,6 +65,10 @@ public static class ApiEndpoints
         Post(api, "/push-devices", "register_push_device");
         Delete(api, "/push-devices/{pushDeviceId:int}", "unregister_push_device");
 
+        // Public market reference data sync (prices, FX, securities, CPI, shared 2027 valuations — no client data)
+        Get(api, "/market-reference", "export_market_reference_data");
+        Post(api, "/market-reference/export", "export_market_reference_data");
+
         var mcp = app.MapGroup("/mcp").RequireAuthorization(Policy).RequireRateLimiting(RateLimit).DisableAntiforgery();
         mcp.MapPost("", async (HttpContext http, McpServer server) => await server.HandleAsync(http));
         // No server-to-client stream or sessions: every reply comes back on the POST

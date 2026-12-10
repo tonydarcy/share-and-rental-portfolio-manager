@@ -103,8 +103,8 @@ public class AssistantTests
     [Fact]
     public void Every_tool_but_list_portfolios_and_the_phone_tools_takes_the_portfolio()
     {
-        // The phone tools belong to the login, not a portfolio, so the site's assistant (portfolio tools only) never sees them
-        string[] noPortfolio = ["list_portfolios", "register_push_device", "list_push_devices", "unregister_push_device"];
+        // These tools are site-wide or login-wide rather than per-portfolio, so the portfolio assistant never sees them
+        string[] noPortfolio = ["list_portfolios", "register_push_device", "list_push_devices", "unregister_push_device", "export_market_reference_data"];
         var tools = new AgentTools();
         Assert.All(tools.All, t => Assert.Equal(!noPortfolio.Contains(t.Name), t.NeedsPortfolio));
         Assert.NotNull(tools.Find("report_rental_schedule"));

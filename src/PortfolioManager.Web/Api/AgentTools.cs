@@ -265,7 +265,57 @@ public sealed partial class AgentTools
             false, new ToolSchema().Portfolio()
                 .Int("financialYear", "The year the financial year ends in, e.g. 2026. Default: the last completed year.").Build(),
             RentalSchedule),
+
+        new("export_market_reference_data", "Export public market reference data",
+            "Exports site-wide public market data (daily prices & FX, security metadata, ABS CPI index, and shared 30 June 2027 transitional valuations) "
+            + "in the portable market-reference-data-sync JSON format. Never includes portfolio-private prices or client data.",
+            false, new ToolSchema()
+                .Date("from", "First price date (default: 30 days before to)")
+                .Date("to", "Last price date (default: today)")
+                .String("symbolsCsv", "Optional comma-separated Exchange:Code filter, e.g. ASX:BHP,FOREX:USD/AUD")
+                .Bool("includePrices", "Include daily prices & FX (default true)")
+                .Bool("includeSecurities", "Include security metadata (default true)")
+                .Bool("includeCpi", "Include ABS CPI quarterly index (default true)")
+                .Bool("includeTransitionalValuations", "Include shared 30 Jun 2027 valuations (default true)")
+                .Int("maxPriceRows", "Maximum price rows to return (default 50000, max 100000)").Build(),
+            ExportMarketReferenceData,
+            NeedsPortfolio: false),
     ];
+
+    private sealed class MarketRefExportRequest
+    {
+        public DateOnly? From { get; set; }
+        public DateOnly? To { get; set; }
+        public List<string>? Symbols { get; set; }
+        public string? SymbolsCsv { get; set; }
+        public bool? IncludePrices { get; set; }
+        public bool? IncludeSecurities { get; set; }
+        public bool? IncludeCpi { get; set; }
+        public bool? IncludeTransitionalValuations { get; set; }
+        public int? MaxPriceRows { get; set; }
+    }
+
+    private static async Task<object?> ExportMarketReferenceData(AgentCall c)
+    {
+        var req = c.Bind<MarketRefExportRequest>();
+        var symbols = new List<string>();
+        if (req.Symbols is { Count: > 0 })
+            symbols.AddRange(req.Symbols);
+        if (!string.IsNullOrWhiteSpace(req.SymbolsCsv))
+            symbols.AddRange(req.SymbolsCsv.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+        return await c.Service<MarketReferenceSyncService>().ExportAsync(new MarketReferenceExportOptions
+        {
+            PricesFrom = req.From,
+            PricesTo = req.To,
+            Symbols = symbols.Count > 0 ? symbols : null,
+            IncludePrices = req.IncludePrices ?? true,
+            IncludeSecurities = req.IncludeSecurities ?? true,
+            IncludeCpi = req.IncludeCpi ?? true,
+            IncludeTransitionalValuations = req.IncludeTransitionalValuations ?? true,
+            MaxPriceRows = req.MaxPriceRows ?? 50_000,
+        });
+    }
 
     private static async Task<object?> RentalSchedule(AgentCall c)
     {

@@ -121,6 +121,7 @@ builder.Services.AddScoped<BankReconciliationService>();
 builder.Services.AddScoped<LockedPeriodService>();
 builder.Services.AddScoped<AllocationRuleService>();
 builder.Services.AddScoped<GlobalRuleSyncService>();
+builder.Services.AddScoped<MarketReferenceSyncService>();
 builder.Services.AddScoped<ClientService>();
 builder.Services.AddScoped<FinancialStatementsService>();
 builder.Services.AddScoped<TaxYearService>();

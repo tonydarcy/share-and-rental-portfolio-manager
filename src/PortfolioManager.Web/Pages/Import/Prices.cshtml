@@ -117,3 +117,65 @@
         }
     </div>
 }
+
+<div class="card shadow-sm mt-4">
+    <div class="card-header">
+        <h2 class="h5 mb-0">Sync market reference data (JSON)</h2>
+        <div class="small text-muted">Export or import public market data — daily prices &amp; FX, security details, ABS CPI index, and shared 30 June 2027 valuations (never any portfolio or client data).</div>
+    </div>
+    <div class="card-body row g-4">
+        <div class="col-lg-7">
+            <h3 class="h6">Export reference bundle</h3>
+            <p class="small text-muted mb-2">Useful for syncing another Share Portfolio Manager instance or downstream tool without extra price-feed API calls. You can also pull this over the read-only REST API at <code>POST /api/v1/market-reference/export</code>.</p>
+            <form method="post" asp-page-handler="ExportReference" class="row g-2 align-items-end">
+                <div class="col-sm-4">
+                    <label asp-for="RefFrom" class="form-label small mb-1">Prices from</label>
+                    <input asp-for="RefFrom" type="date" class="form-control form-control-sm" value="@(Model.RefFrom?.ToString("yyyy-MM-dd") ?? DateOnly.FromDateTime(DateTime.Today.AddDays(-30)).ToString("yyyy-MM-dd"))" />
+                </div>
+                <div class="col-sm-4">
+                    <label asp-for="RefTo" class="form-label small mb-1">Prices to</label>
+                    <input asp-for="RefTo" type="date" class="form-control form-control-sm" value="@(Model.RefTo?.ToString("yyyy-MM-dd") ?? DateOnly.FromDateTime(DateTime.Today).ToString("yyyy-MM-dd"))" />
+                </div>
+                <div class="col-sm-4">
+                    <label asp-for="RefSymbols" class="form-label small mb-1">Filter symbols (optional)</label>
+                    <input asp-for="RefSymbols" class="form-control form-control-sm" placeholder="e.g. ASX:BHP, FOREX:USD/AUD" />
+                </div>
+                <div class="col-12 d-flex flex-wrap gap-3 pt-1 small">
+                    <div class="form-check">
+                        <input asp-for="RefIncludePrices" class="form-check-input" />
+                        <label asp-for="RefIncludePrices" class="form-check-label">Prices &amp; FX</label>
+                    </div>
+                    <div class="form-check">
+                        <input asp-for="RefIncludeSecurities" class="form-check-input" />
+                        <label asp-for="RefIncludeSecurities" class="form-check-label">Securities</label>
+                    </div>
+                    <div class="form-check">
+                        <input asp-for="RefIncludeCpi" class="form-check-input" />
+                        <label asp-for="RefIncludeCpi" class="form-check-label">ABS CPI index</label>
+                    </div>
+                    <div class="form-check">
+                        <input asp-for="RefIncludeTransitional" class="form-check-input" />
+                        <label asp-for="RefIncludeTransitional" class="form-check-label">Shared 30 Jun 2027 valuations</label>
+                    </div>
+                </div>
+                <div class="col-12 pt-1">
+                    <button type="submit" class="btn btn-sm btn-outline-primary">Download market reference JSON</button>
+                </div>
+            </form>
+        </div>
+
+        <div class="col-lg-5">
+            <h3 class="h6">Import reference bundle</h3>
+            <p class="small text-muted mb-2">Upload a <code>market-reference-data-sync</code> JSON file exported from another instance to update shared prices, FX, securities, CPI and 30 Jun 2027 valuations.</p>
+            <form method="post" asp-page-handler="ImportReference" enctype="multipart/form-data" class="row g-2 align-items-end">
+                <div class="col-12">
+                    <label asp-for="RefUpload" class="form-label small mb-1">Reference JSON file (up to 25 MB)</label>
+                    <input asp-for="RefUpload" type="file" accept=".json,application/json" class="form-control form-control-sm" required />
+                </div>
+                <div class="col-12">
+                    <button type="submit" class="btn btn-sm btn-success">Import reference bundle</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
