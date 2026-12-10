@@ -280,6 +280,12 @@ public sealed partial class AgentTools
                 .Int("maxPriceRows", "Maximum price rows to return (default 50000, max 100000)").Build(),
             ExportMarketReferenceData,
             NeedsPortfolio: false),
+
+        new("export_share_portfolio_transfer", "Export share portfolio transfer JSON",
+            "Exports a portfolio's share trades, payouts, corporate actions, returns of capital, opening capital losses and portfolio-specific 30 Jun 2027 valuations "
+            + "in the portable share-portfolio-transfer v1.0 JSON format.",
+            false, new ToolSchema().Portfolio().Build(),
+            async c => await c.Service<SharePortfolioInterchangeService>().ExportAsync(c.Portfolio, RegionSettings.Current.Currency)),
     ];
 
     private sealed class MarketRefExportRequest

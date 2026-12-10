@@ -351,6 +351,72 @@
                 }
             </div>
         </div>
+
+        <h2 class="h5 mt-4">Merchant coding history</h2>
+        <div class="card shadow-sm">
+            <div class="card-body">
+                <p class="small text-muted mb-2">Check how a merchant was previously coded across your portfolios before adding a new rule.</p>
+                <form method="get" class="row g-2 align-items-end">
+                    <input type="hidden" name="scope" value="@Model.Scope" />
+                    <input type="hidden" name="search" value="@Model.Search" />
+                    <div class="col-7">
+                        <label for="histKw" class="form-label small mb-1">Merchant keyword</label>
+                        <input id="histKw" name="HistoryKeyword" value="@Model.HistoryKeyword" class="form-control form-control-sm" minlength="2" placeholder="e.g. BUNNINGS, TELSTRA" required />
+                    </div>
+                    <div class="col-5">
+                        <label for="histDir" class="form-label small mb-1">Side</label>
+                        <select id="histDir" name="HistoryDirection" class="form-select form-select-sm">
+                            <option value="@RuleDirection.Any" selected="@(Model.HistoryDirection == RuleDirection.Any)">Any</option>
+                            <option value="@RuleDirection.Withdrawal" selected="@(Model.HistoryDirection == RuleDirection.Withdrawal)">Withdrawals</option>
+                            <option value="@RuleDirection.Deposit" selected="@(Model.HistoryDirection == RuleDirection.Deposit)">Deposits</option>
+                        </select>
+                    </div>
+                    <div class="col-8">
+                        <div class="form-check small">
+                            <input id="histAll" name="HistoryAllPortfolios" type="checkbox" value="true" class="form-check-input" checked="@Model.HistoryAllPortfolios" />
+                            <input name="HistoryAllPortfolios" type="hidden" value="false" />
+                            <label for="histAll" class="form-check-label">Search across all portfolios I can access</label>
+                        </div>
+                    </div>
+                    <div class="col-4">
+                        <button type="submit" class="btn btn-sm btn-outline-primary w-100">Look up</button>
+                    </div>
+                </form>
+
+                @if (Model.HistoryResult is { } hist)
+                {
+                    <hr class="my-3" />
+                    @if (hist.History.Count == 0)
+                    {
+                        <div class="small text-muted">No coded history found for “@hist.Keyword” across @hist.PortfoliosSearched portfolio(s) in the last @hist.YearsBack years.</div>
+                    }
+                    else
+                    {
+                        <div class="table-responsive" style="max-height: 15rem;">
+                            <table class="table table-sm small mb-0">
+                                <thead class="table-light"><tr><th>Account</th><th>Tax</th><th class="text-end">Tx / Portfolios</th><th></th></tr></thead>
+                                <tbody>
+                                    @foreach (var h in hist.History)
+                                    {
+                                        <tr>
+                                            <td>
+                                                <div class="fw-semibold">@h.AccountNumber - @h.AccountName</div>
+                                                <div class="text-muted text-truncate" style="max-width: 14rem;" title="@h.SampleNarration">@h.SampleNarration</div>
+                                            </td>
+                                            <td>@(h.TaxCode ?? "")</td>
+                                            <td class="text-end text-nowrap">@h.TransactionCount / @h.DistinctPortfolios</td>
+                                            <td class="text-end">
+                                                <a asp-route-contains="@hist.Keyword" asp-route-scope="@Model.Scope" class="btn btn-sm btn-link p-0">+ Rule</a>
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                }
+            </div>
+        </div>
     </div>
 </div>
 

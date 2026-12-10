@@ -24,6 +24,41 @@ public sealed partial class AgentTools
                 .String("direction", "Deposit or Withdrawal", required: true, choices: ["Deposit", "Withdrawal"]).Build(),
             TestAllocationRules),
 
+        new("match_narrations_batch", "Batch-match bank narrations against allocation rules",
+            "Matches up to 250 bank narrations in one fast call against active portfolio and practice allocation rules, returning account number, account name, tax code, external GL code, supplier ABN and personal use % for each matched line.",
+            false, new ToolSchema().Portfolio()
+                .Array("items", "Bank narrations to match (1 to 250 items)", new ToolSchema()
+                    .String("id", "Optional caller-supplied row identifier to echo back")
+                    .String("description", "Bank statement / feed narration", required: true)
+                    .Number("amount", "Transaction amount (positive number)", required: true)
+                    .String("direction", "Deposit or Withdrawal", required: true, choices: ["Deposit", "Withdrawal"]), required: true).Build(),
+            MatchNarrationsBatch),
+
+        new("lookup_merchant_history", "Look up how a merchant was historically coded",
+            "Searches historical posted ledger journals (in this portfolio or across all portfolios you can access) and matching allocation rules for a merchant keyword, ranked by distinct portfolios and transaction count.",
+            false, new ToolSchema().Portfolio()
+                .String("keyword", "Merchant or narration keyword to search (min 2 chars, e.g. BUNNINGS)", required: true)
+                .String("direction", "Any, Deposit or Withdrawal (default Any)", choices: ["Any", "Deposit", "Withdrawal"])
+                .Bool("allAccessiblePortfolios", "Search across all portfolios you can access instead of only this portfolio (default true)")
+                .Int("yearsBack", "How many years of history to search (default 5, max 20)")
+                .Int("limit", "Maximum account summary rows to return (default 8, max 25)").Build(),
+            LookupMerchantHistory),
+
+        new("toggle_allocation_rule", "Enable or pause an allocation rule",
+            "Switches a portfolio or shared practice allocation rule on or off without deleting it.",
+            true, new ToolSchema().Portfolio()
+                .Int("ruleId", "Rule id from list_allocation_rules", required: true)
+                .Bool("isActive", "true to enable, false to pause", required: true)
+                .Bool("isPractice", "true for a shared Practice rule, false for a Portfolio rule (default false)").Build(),
+            ToggleAllocationRule),
+
+        new("copy_allocation_rule", "Copy a rule between Portfolio and Practice library",
+            "Promotes a portfolio rule to your shared Practice rules library (toPractice=true), or copies a Practice rule into this portfolio as an override (toPractice=false).",
+            true, new ToolSchema().Portfolio()
+                .Int("ruleId", "Rule id from list_allocation_rules", required: true)
+                .Bool("toPractice", "true to copy Portfolio -> Practice, false to copy Practice -> Portfolio", required: true).Build(),
+            CopyAllocationRule),
+
         new("preview_allocation_rules", "Preview allocation rule matches",
             "Dry-run preview showing every unallocated bank transaction that active portfolio and practice rules would allocate, without saving any changes.",
             false, new ToolSchema().Portfolio().Build(),
@@ -389,5 +424,81 @@ public sealed partial class AgentTools
             throw new AgentToolException(400, error!);
         var overwrite = c.Bool("overwriteConflicts", false);
         return await c.Service<GlobalRuleSyncService>().ApplyImportAsync(c.Caller.UserId, c.PortfolioId, bundle, overwrite);
+    }
+
+    private sealed class BatchMatchRequest
+    {
+        public List<BatchMatchItemDto> Items { get; set; } = [];
+    }
+
+    private sealed class BatchMatchItemDto
+    {
+        public string? Id { get; set; }
+        public string? Description { get; set; }
+        public decimal? Amount { get; set; }
+        public string? Direction { get; set; }
+    }
+
+    private static async Task<object?> MatchNarrationsBatch(AgentCall c)
+    {
+        var req = c.Bind<BatchMatchRequest>();
+        if (req.Items.Count == 0)
+            throw new AgentToolException(400, "Send at least one item to match.");
+        if (req.Items.Count > 250)
+            throw new AgentToolException(400, "Send at most 250 items per call.");
+
+        var inputs = req.Items.Select(i => new BatchNarrationInput(
+            i.Id,
+            i.Description ?? "",
+            i.Amount ?? 0m,
+            i.Direction ?? RuleDirection.Withdrawal)).ToList();
+
+        return await c.Service<AllocationRuleService>().MatchBatchAsync(c.PortfolioId, inputs, c.Caller.UserId);
+    }
+
+    private static async Task<object?> LookupMerchantHistory(AgentCall c)
+    {
+        var kw = c.String("keyword") ?? throw new AgentToolException(400, "keyword is required.");
+        if (kw.Length < 2)
+            throw new AgentToolException(400, "keyword must be at least 2 characters.");
+        var query = new MerchantHistoryQuery(
+            kw,
+            c.String("direction") ?? RuleDirection.Any,
+            c.Bool("allAccessiblePortfolios", true),
+            c.Int("yearsBack") ?? 5,
+            c.Int("limit") ?? 8);
+        return await c.Service<MerchantHistoryService>().LookupAsync(c.PortfolioId, c.Caller.UserId, query);
+    }
+
+    private static async Task<object?> ToggleAllocationRule(AgentCall c)
+    {
+        var ruleId = c.RequiredInt("ruleId");
+        var isActive = c.Bool("isActive", true);
+        var isPractice = c.Bool("isPractice", false);
+        var svc = c.Service<AllocationRuleService>();
+        var res = isPractice
+            ? await svc.TogglePracticeRuleAsync(c.Caller.UserId, ruleId, isActive)
+            : await svc.ToggleActiveAsync(c.PortfolioId, ruleId, isActive, actorUserId: c.Caller.UserId, source: "MCP");
+        if (!res.Ok)
+            throw new AgentToolException(400, res.Error!);
+        return new { Message = isActive ? "Rule enabled." : "Rule paused.", RuleId = ruleId, IsPractice = isPractice, IsActive = isActive };
+    }
+
+    private static async Task<object?> CopyAllocationRule(AgentCall c)
+    {
+        var ruleId = c.RequiredInt("ruleId");
+        var toPractice = c.Bool("toPractice", true);
+        var svc = c.Service<AllocationRuleService>();
+        var res = toPractice
+            ? await svc.PromoteToPracticeAsync(c.PortfolioId, c.Caller.UserId, ruleId)
+            : await svc.CopyPracticeToPortfolioAsync(c.PortfolioId, c.Caller.UserId, ruleId, c.Caller.UserId);
+        if (!res.Ok)
+            throw new AgentToolException(400, res.Error!);
+        return new
+        {
+            Message = toPractice ? "Copied rule to Practice library." : "Copied Practice rule into this portfolio.",
+            NewRuleId = res.Id,
+            Scope = toPractice ? "Practice" : "Portfolio",
+        };
     }
 }

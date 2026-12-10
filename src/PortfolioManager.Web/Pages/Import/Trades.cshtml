@@ -5,8 +5,14 @@
     var preview = Model.Preview;
 }
 
-<div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom">
+<div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom gap-2">
     <h1 class="h2 mb-0">Import share trades</h1>
+    @if (Model.Portfolio is not null)
+    {
+        <a asp-page-handler="ExportTransfer" class="btn btn-sm btn-outline-primary" title="Export trades, payouts, returns of capital and CGT settings as portable JSON">
+            Export portfolio transfer (JSON)
+        </a>
+    }
 </div>
 
 @if (Model.Portfolio is null)
@@ -160,3 +166,56 @@
         </div>
     </div>
 }
+
+<div class="card shadow-sm mt-4">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+            <h2 class="h5 mb-0">Portfolio transfer (JSON)</h2>
+            <div class="small text-muted">Export or import trades, payouts/dividends, returns of capital, opening capital losses and 30 Jun 2027 overrides using the portable <code>share-portfolio-transfer</code> JSON format. Duplicates are skipped automatically.</div>
+        </div>
+        <a asp-page-handler="ExportTransfer" class="btn btn-sm btn-outline-primary">Download JSON for @Model.Portfolio.Name</a>
+    </div>
+    <div class="card-body">
+        <form method="post" asp-page-handler="PreviewTransfer" enctype="multipart/form-data" class="row g-2 align-items-end">
+            <div class="col-md-9">
+                <label asp-for="TransferUpload" class="form-label small mb-1">Transfer JSON file (up to 15 MB)</label>
+                <input asp-for="TransferUpload" type="file" accept=".json,application/json" class="form-control form-control-sm" required />
+            </div>
+            <div class="col-md-3">
+                <button type="submit" class="btn btn-sm btn-primary w-100">Preview transfer</button>
+            </div>
+        </form>
+
+        @if (Model.TransferPreview is { } tp)
+        {
+            <hr class="my-3" />
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div class="small">
+                    <strong>From @tp.SourceApp</strong> (@tp.Settings.PortfolioName, @tp.Settings.EntityType, @tp.Settings.PortfolioCurrency):
+                    <span class="badge text-bg-success ms-1">@tp.NewTrades new trades</span>
+                    @if (tp.DuplicateTrades > 0) { <span class="badge text-bg-secondary">@tp.DuplicateTrades duplicate</span> }
+                    <span class="badge text-bg-success ms-1">@tp.NewPayouts new payouts</span>
+                    @if (tp.DuplicatePayouts > 0) { <span class="badge text-bg-secondary">@tp.DuplicatePayouts duplicate</span> }
+                    @if (tp.NewCostBaseAdjustments > 0) { <span class="badge text-bg-info ms-1">@tp.NewCostBaseAdjustments returns of capital</span> }
+                    @if (tp.TransitionalValuationsCount > 0) { <span class="badge text-bg-primary ms-1">@tp.TransitionalValuationsCount 2027 overrides</span> }
+                </div>
+                <form method="post" asp-page-handler="ImportTransfer">
+                    <input type="hidden" asp-for="TransferData" />
+                    <input type="hidden" asp-for="PreviewPortfolioId" />
+                    <button type="submit" class="btn btn-sm btn-success" disabled="@(tp.NewTrades == 0 && tp.NewPayouts == 0 && tp.NewCostBaseAdjustments == 0 && tp.TransitionalValuationsCount == 0)">
+                        Import into @Model.Portfolio.Name
+                    </button>
+                </form>
+            </div>
+            @if (tp.Notes.Count > 0)
+            {
+                <ul class="small text-muted mt-2 mb-0">
+                    @foreach (var n in tp.Notes)
+                    {
+                        <li>@n</li>
+                    }
+                </ul>
+            }
+        }
+    </div>
+</div>

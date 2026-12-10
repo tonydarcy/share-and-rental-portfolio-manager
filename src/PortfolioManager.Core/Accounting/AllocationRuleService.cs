@@ -313,6 +313,36 @@ public sealed class AllocationRuleInput
 
 public sealed record RulePreviewMatch(UnallocatedLine Line, AllocationRule Rule);
 
+public sealed record BatchNarrationInput(
+    string? Id,
+    string Description,
+    decimal Amount,
+    string Direction); // Withdrawal | Deposit
+
+public sealed record BatchNarrationMatch(
+    string? Id,
+    string Description,
+    decimal Amount,
+    string Direction,
+    bool Matched,
+    int? RuleId,
+    bool IsPractice,
+    string? Scope,
+    int? AccountId,
+    int? AccountNumber,
+    string? AccountName,
+    string? TaxCode,
+    string? ExternalGlCode,
+    string? SupplierAbn,
+    decimal PersonalUsePct,
+    string? DescriptionOverride);
+
+public sealed record BatchNarrationResult(
+    int Total,
+    int MatchedCount,
+    int UnmatchedCount,
+    IReadOnlyList<BatchNarrationMatch> Results);
+
 public sealed record RulesApplied(int Allocated, int Skipped, IReadOnlyList<string> Errors, string? BatchKey = null);
 
 /// <summary>Allocation rules (portfolio + practice-wide) for imported bank lines, diagnostics, preview and batch apply.</summary>
@@ -772,6 +802,54 @@ public sealed class AllocationRuleService(
             PersonalUsePct = rule.PersonalUsePct,
         };
         return await SaveAsync(portfolioId, input, actorUserId);
+    }
+
+    /// <summary>
+    /// Matches up to 250 bank narrations against the given rules in one fast pass (useful for
+    /// batch coding bank feeds or reviewing statement imports).
+    /// </summary>
+    public static BatchNarrationResult MatchBatch(
+        IEnumerable<AllocationRule> rules,
+        IEnumerable<BatchNarrationInput> items)
+    {
+        var ordered = AllocationRule.Ordered(rules).ToList();
+        var results = new List<BatchNarrationMatch>();
+        var matchedCount = 0;
+
+        foreach (var it in items)
+        {
+            var isDeposit = string.Equals(it.Direction?.Trim(), RuleDirection.Deposit, StringComparison.OrdinalIgnoreCase);
+            var abs = Math.Abs(it.Amount);
+            var signed = isDeposit ? abs : -abs;
+            var sample = new UnallocatedLine(0, DateOnly.FromDateTime(DateTime.Today), it.Description ?? "", signed);
+            var winner = AllocationRule.FirstMatch(ordered, sample);
+            if (winner is not null)
+            {
+                matchedCount++;
+                results.Add(new BatchNarrationMatch(
+                    it.Id, it.Description ?? "", abs, isDeposit ? RuleDirection.Deposit : RuleDirection.Withdrawal,
+                    true, winner.RuleId, winner.IsPractice, winner.IsPractice ? "Practice" : "Portfolio",
+                    winner.AccountId, winner.AccountNumber, winner.AccountName, winner.TaxCode,
+                    winner.ExternalGlCode, winner.SupplierAbn, winner.PersonalUsePct, winner.Description));
+            }
+            else
+            {
+                results.Add(new BatchNarrationMatch(
+                    it.Id, it.Description ?? "", abs, isDeposit ? RuleDirection.Deposit : RuleDirection.Withdrawal,
+                    false, null, false, null, null, null, null, null, null, null, 0m, null));
+            }
+        }
+
+        return new BatchNarrationResult(results.Count, matchedCount, results.Count - matchedCount, results);
+    }
+
+    public async Task<BatchNarrationResult> MatchBatchAsync(
+        int portfolioId,
+        IEnumerable<BatchNarrationInput> items,
+        int? ownerLoginId = null)
+    {
+        var effective = await GetEffectiveAsync(portfolioId, ownerLoginId);
+        return MatchBatch(effective, items);
     }
 
     /// <summary>Each unallocated line and the rule that would allocate it, if any.</summary>

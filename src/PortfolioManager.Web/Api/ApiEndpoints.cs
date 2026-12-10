@@ -43,6 +43,8 @@ public static class ApiEndpoints
         Get(api, "/portfolios/{portfolioId:int}/unallocated/{lineId:int}/matches", "find_bank_transaction_matches");
         Post(api, "/portfolios/{portfolioId:int}/unallocated/{lineId:int}/allocate", "allocate_bank_transaction");
         Post(api, "/portfolios/{portfolioId:int}/unallocated/{lineId:int}/match", "match_bank_transaction");
+        Post(api, "/portfolios/{portfolioId:int}/rules/match-batch", "match_narrations_batch");
+        Get(api, "/portfolios/{portfolioId:int}/rules/merchant-history", "lookup_merchant_history");
         Get(api, "/portfolios/{portfolioId:int}/invoices", "list_invoices");
         Get(api, "/portfolios/{portfolioId:int}/invoices/{invoiceId:int}", "get_invoice");
         Get(api, "/portfolios/{portfolioId:int}/reports/capital-gains", "report_capital_gains");
@@ -52,6 +54,7 @@ public static class ApiEndpoints
         Get(api, "/portfolios/{portfolioId:int}/reports/profit-and-loss", "report_profit_and_loss");
         Get(api, "/portfolios/{portfolioId:int}/reports/balance-sheet", "report_balance_sheet");
         Get(api, "/portfolios/{portfolioId:int}/reports/rental-schedule", "report_rental_schedule");
+        Get(api, "/portfolios/{portfolioId:int}/transfer", "export_share_portfolio_transfer");
 
         // For the phone app
         Get(api, "/portfolios/{portfolioId:int}/dashboard", "get_dashboard");

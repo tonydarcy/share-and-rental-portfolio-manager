@@ -5,16 +5,30 @@ using PortfolioManager.Core.Imports;
 using PortfolioManager.Core.Portfolios;
 using PortfolioManager.Core.Prices;
 using PortfolioManager.Core.Regions;
+using PortfolioManager.Core.Tax;
 using PortfolioManager.Web.Services;
 
 namespace PortfolioManager.Web.Pages.Import;
 
 [RequestSizeLimit(CsvUpload.RequestLimit)]
 [RequestFormLimits(MultipartBodyLengthLimit = CsvUpload.RequestLimit)]
-public class TradesModel(CurrentPortfolio current, ImportService imports, FxRateService fx, ILogger<TradesModel> logger) : PageModel
+public class TradesModel(
+    CurrentPortfolio current,
+    ImportService imports,
+    FxRateService fx,
+    SharePortfolioInterchangeService interchange,
+    ILogger<TradesModel> logger) : PageModel
 {
     [BindProperty]
     public IFormFile? Upload { get; set; }
+
+    [BindProperty]
+    public IFormFile? TransferUpload { get; set; }
+
+    [BindProperty]
+    public string? TransferData { get; set; }
+
+    public SharePortfolioTransferPreview? TransferPreview { get; private set; }
 
     [BindProperty]
     public bool WithCash { get; set; }
@@ -96,6 +110,91 @@ public class TradesModel(CurrentPortfolio current, ImportService imports, FxRate
         }
 
         TempData["Message"] = $"Imported {trades.Count} trade{(trades.Count == 1 ? "" : "s")} into {Portfolio.Name}.";
+        return RedirectToPage("/Holdings");
+    }
+
+    public async Task<IActionResult> OnGetExportTransferAsync()
+    {
+        var portfolio = await current.GetSelectedAsync();
+        if (portfolio is null)
+            return Forbid();
+
+        var bundle = await interchange.ExportAsync(portfolio, RegionSettings.Current.Currency);
+        var json = SharePortfolioInterchangeService.SerializeBundle(bundle);
+        var safeName = new string(portfolio.Name.Select(ch => char.IsLetterOrDigit(ch) ? ch : '-').ToArray()).Trim('-');
+        if (string.IsNullOrWhiteSpace(safeName)) safeName = $"portfolio-{portfolio.PortfolioId}";
+        return File(System.Text.Encoding.UTF8.GetBytes(json), "application/json", $"{safeName}-transfer-{DateTime.Today:yyyy-MM-dd}.json");
+    }
+
+    public async Task<IActionResult> OnPostPreviewTransferAsync()
+    {
+        Portfolio = await current.GetSelectedAsync();
+        if (Portfolio is null)
+            return Forbid();
+
+        if (TransferUpload is null || TransferUpload.Length == 0)
+        {
+            ModelState.AddModelError(string.Empty, "Choose a portfolio transfer JSON file to preview.");
+            return Page();
+        }
+        if (TransferUpload.Length > 15 * 1024 * 1024)
+        {
+            ModelState.AddModelError(string.Empty, "That transfer file is larger than 15 MB.");
+            return Page();
+        }
+
+        using var reader = new StreamReader(TransferUpload.OpenReadStream());
+        var text = await reader.ReadToEndAsync();
+        var (bundle, error) = SharePortfolioInterchangeService.ParseBundle(text);
+        if (bundle is null)
+        {
+            ModelState.AddModelError(string.Empty, error!);
+            return Page();
+        }
+
+        TransferPreview = await interchange.PreviewImportAsync(Portfolio.PortfolioId, bundle);
+        TransferData = CsvUpload.Encode(text);
+        PreviewPortfolioId = Portfolio.PortfolioId;
+        return Page();
+    }
+
+    public async Task<IActionResult> OnPostImportTransferAsync()
+    {
+        Portfolio = await current.GetSelectedAsync();
+        if (Portfolio is null)
+            return Forbid();
+
+        if (PreviewPortfolioId != Portfolio.PortfolioId)
+        {
+            ModelState.AddModelError(string.Empty, "The portfolio changed after the preview. Upload the transfer file again.");
+            return Page();
+        }
+        if (CsvUpload.Decode(TransferData) is not { } text)
+        {
+            ModelState.AddModelError(string.Empty, "The transfer preview couldn't be read back. Upload the file again.");
+            return Page();
+        }
+
+        var (bundle, error) = SharePortfolioInterchangeService.ParseBundle(text);
+        if (bundle is null)
+        {
+            ModelState.AddModelError(string.Empty, error!);
+            return Page();
+        }
+
+        var res = await interchange.ImportAsync(Portfolio.PortfolioId, RegionSettings.Current.Currency, bundle);
+        var parts = new List<string>();
+        if (res.TradesImported > 0) parts.Add($"{res.TradesImported} trade(s)");
+        if (res.PayoutsImported > 0) parts.Add($"{res.PayoutsImported} payout(s)");
+        if (res.CostBaseAdjustmentsImported > 0) parts.Add($"{res.CostBaseAdjustmentsImported} return(s) of capital");
+        if (res.ValuationsImported > 0) parts.Add($"{res.ValuationsImported} 2027 valuation(s)");
+        var skippedTotal = res.TradesSkipped + res.PayoutsSkipped + res.CostBaseAdjustmentsSkipped;
+        var summary = parts.Count > 0 ? $"Imported {string.Join(", ", parts)}" : "No new records to import";
+        if (skippedTotal > 0) summary += $" ({skippedTotal} already on file skipped)";
+        if (res.Errors.Count > 0)
+            TempData["Error"] = $"{summary}. Warnings: {string.Join(" | ", res.Errors.Take(3))}";
+        else
+            TempData["Message"] = summary + ".";
         return RedirectToPage("/Holdings");
     }
 

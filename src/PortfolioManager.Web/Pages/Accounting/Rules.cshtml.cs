@@ -18,7 +18,8 @@ public class RulesModel(
     ChartOfAccountsService chart,
     SalesTaxService salesTax,
     BankUndoService undo,
-    GlobalRuleSyncService sync) : PageModel
+    GlobalRuleSyncService sync,
+    MerchantHistoryService merchantHistory) : PageModel
 {
     [BindProperty(SupportsGet = true)] public int? Id { get; set; }
     [BindProperty(SupportsGet = true)] public bool Practice { get; set; }
@@ -28,6 +29,10 @@ public class RulesModel(
     [BindProperty(SupportsGet = true)] public string? TestDescription { get; set; }
     [BindProperty(SupportsGet = true)] public decimal? TestAmount { get; set; }
     [BindProperty(SupportsGet = true)] public string TestDirection { get; set; } = RuleDirection.Withdrawal;
+
+    [BindProperty(SupportsGet = true)] public string? HistoryKeyword { get; set; }
+    [BindProperty(SupportsGet = true)] public string HistoryDirection { get; set; } = RuleDirection.Any;
+    [BindProperty(SupportsGet = true)] public bool HistoryAllPortfolios { get; set; } = true;
 
     [BindProperty] public AllocationRuleInput Input { get; set; } = new();
     [BindProperty] public string? SyncJson { get; set; }
@@ -49,6 +54,7 @@ public class RulesModel(
     public string? SyncError { get; private set; }
     public string TaxName { get; private set; } = "Tax";
     public RuleTestResult? TestResult { get; private set; }
+    public MerchantHistoryResult? HistoryResult { get; private set; }
     public int ProblemCount { get; private set; }
     public int PracticeRuleCount { get; private set; }
     public int PortfolioRuleCount { get; private set; }
@@ -92,6 +98,14 @@ public class RulesModel(
             var signed = TestDirection == RuleDirection.Deposit ? abs : -abs;
             var sample = new UnallocatedLine(0, DateOnly.FromDateTime(DateTime.Today), TestDescription, signed);
             TestResult = AllocationRule.Evaluate(AllRules, sample);
+        }
+
+        if (!string.IsNullOrWhiteSpace(HistoryKeyword) && HistoryKeyword.Trim().Length >= 2)
+        {
+            HistoryResult = await merchantHistory.LookupAsync(
+                Portfolio!.PortfolioId,
+                CurrentPortfolio.UserId(User),
+                new MerchantHistoryQuery(HistoryKeyword.Trim(), HistoryDirection, HistoryAllPortfolios));
         }
 
         return Page();
