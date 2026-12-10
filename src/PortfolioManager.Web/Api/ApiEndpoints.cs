@@ -54,6 +54,10 @@ public static class ApiEndpoints
         Get(api, "/portfolios/{portfolioId:int}/reports/profit-and-loss", "report_profit_and_loss");
         Get(api, "/portfolios/{portfolioId:int}/reports/balance-sheet", "report_balance_sheet");
         Get(api, "/portfolios/{portfolioId:int}/reports/rental-schedule", "report_rental_schedule");
+        Get(api, "/portfolios/{portfolioId:int}/reports/bas", "get_bas_report");
+        Get(api, "/portfolios/{portfolioId:int}/reports/bas/snapshots", "list_bas_snapshots");
+        Post(api, "/portfolios/{portfolioId:int}/reports/bas/snapshots", "save_bas_snapshot");
+        Get(api, "/portfolios/{portfolioId:int}/exports/handiledger", "preview_handiledger_export");
         Get(api, "/portfolios/{portfolioId:int}/transfer", "export_share_portfolio_transfer");
 
         // For the phone app

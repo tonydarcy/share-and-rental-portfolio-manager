@@ -130,6 +130,18 @@ public class IndexModel(CurrentPortfolio current, SalesTaxService salesTax, Acti
         return File(Report.ToCsv(), "text/csv", $"{(name.Length > 0 ? name : "sales-tax")}-report-{Report.From:yyyy-MM-dd}-to-{Report.To:yyyy-MM-dd}.csv");
     }
 
+    public async Task<IActionResult> OnGetSnapshotsJsonAsync()
+    {
+        var p = await current.GetSelectedAsync();
+        if (p is null)
+            return Forbid();
+        var snapshots = await bas.GetSnapshotsAsync(p.PortfolioId);
+        var bundle = BasSnapshotInterchange.Export(p.Name, snapshots);
+        var json = BasSnapshotInterchange.Serialize(bundle);
+        var safeName = new string(p.Name.Select(ch => char.IsLetterOrDigit(ch) ? ch : '-').ToArray()).Trim('-').ToLowerInvariant();
+        return File(System.Text.Encoding.UTF8.GetBytes(json), "application/json", $"{(safeName.Length > 0 ? safeName : "portfolio")}-bas-snapshots.json");
+    }
+
     private async Task LoadAsync()
     {
         Portfolio = await current.GetSelectedAsync();

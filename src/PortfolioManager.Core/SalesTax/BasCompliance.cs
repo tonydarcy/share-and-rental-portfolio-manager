@@ -148,3 +148,112 @@ public static class BasComplianceChecker
         return JsonSerializer.Serialize(map);
     }
 }
+
+/// <summary>Portable BAS snapshot record matching the open <c>bas-snapshot</c> v1.0 interchange schema.</summary>
+public sealed record BasSnapshotItem(
+    string PeriodFrom,
+    string PeriodTo,
+    int Revision,
+    string? DocumentId,
+    bool CashBasis,
+    IReadOnlyDictionary<string, decimal> Labels,
+    string? Notes,
+    string? SavedBy,
+    string SavedAt);
+
+/// <summary>Portable BAS snapshot bundle (<c>bas-snapshot</c> v1.0) for archival and cross-tool review.</summary>
+public sealed record BasSnapshotBundle(
+    string Format,
+    string Version,
+    string ExportedUtc,
+    string EntityName,
+    IReadOnlyList<BasSnapshotItem> Snapshots);
+
+/// <summary>Builds and parses portable <c>bas-snapshot</c> v1.0 JSON bundles.</summary>
+public static class BasSnapshotInterchange
+{
+    public const string FormatName = "bas-snapshot";
+    public const string FormatVersion = "1.0";
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        WriteIndented = true,
+    };
+
+    public static BasSnapshotItem ToItem(BasSnapshot s)
+    {
+        var labels = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(s.LabelsJson))
+        {
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<Dictionary<string, decimal>>(s.LabelsJson);
+                if (parsed is not null)
+                {
+                    foreach (var (k, v) in parsed)
+                        labels[k] = v;
+                }
+            }
+            catch (JsonException)
+            {
+                // Fall back to structured summary columns below.
+            }
+        }
+
+        // Ensure core ATO summary labels are always present
+        labels.TryAdd("G1", s.G1);
+        labels.TryAdd("1A", s.Label1A);
+        labels.TryAdd("1B", s.Label1B);
+        labels.TryAdd("W1", s.W1);
+        labels.TryAdd("W2", s.W2);
+        labels.TryAdd("W5", s.W5);
+        labels.TryAdd("4", s.W5);
+        labels.TryAdd("5A", s.Label5A);
+        labels.TryAdd("7D", s.Label7D);
+        labels.TryAdd("8A", s.Label8A);
+        labels.TryAdd("8B", s.Label8B);
+        labels.TryAdd("9", s.Label9);
+
+        return new BasSnapshotItem(
+            s.PeriodFrom.ToString("yyyy-MM-dd"),
+            s.PeriodTo.ToString("yyyy-MM-dd"),
+            s.Revision,
+            s.DocumentId,
+            s.CashBasis,
+            labels,
+            s.Notes,
+            s.SavedBy,
+            s.SavedDate.ToString("yyyy-MM-ddTHH:mm:ss"));
+    }
+
+    public static BasSnapshotBundle Export(string entityName, IEnumerable<BasSnapshot> snapshots, DateTime? exportedUtc = null) =>
+        new(
+            FormatName,
+            FormatVersion,
+            (exportedUtc ?? DateTime.UtcNow).ToString("O"),
+            string.IsNullOrWhiteSpace(entityName) ? "Portfolio" : entityName.Trim(),
+            snapshots.Select(ToItem).ToList());
+
+    public static string Serialize(BasSnapshotBundle bundle) => JsonSerializer.Serialize(bundle, JsonOptions);
+
+    public static (BasSnapshotBundle? Bundle, string? Error) ParseJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return (null, "JSON text is empty.");
+        try
+        {
+            var bundle = JsonSerializer.Deserialize<BasSnapshotBundle>(json, JsonOptions);
+            if (bundle is null || !string.Equals(bundle.Format, FormatName, StringComparison.OrdinalIgnoreCase))
+                return (null, $"Expected format \"{FormatName}\".");
+            if (bundle.Snapshots is null)
+                return (null, "The BAS snapshot bundle has no snapshots array.");
+            return (bundle, null);
+        }
+        catch (JsonException ex)
+        {
+            return (null, $"Invalid JSON: {ex.Message}");
+        }
+    }
+}

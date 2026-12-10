@@ -213,7 +213,12 @@
 
     @if (Model.Snapshots.Count > 0)
     {
-        <h2 class="h5">Saved BAS history</h2>
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h2 class="h5 mb-0">Saved BAS history</h2>
+            <a asp-page-handler="SnapshotsJson" class="btn btn-sm btn-outline-secondary no-print">
+                <i class="bi bi-filetype-json me-1"></i>Export JSON
+            </a>
+        </div>
         <div class="card shadow-sm mb-4">
             <div class="table-responsive">
                 <table class="table table-sm align-middle mb-0">

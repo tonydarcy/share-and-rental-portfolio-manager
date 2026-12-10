@@ -302,4 +302,54 @@ public class SalesTaxTests
         Assert.Equal(last.From, from);
         Assert.NotNull(warning);
     }
+
+    [Fact]
+    public void Bas_snapshot_interchange_round_trips_portable_json()
+    {
+        var snap = new BasSnapshot(
+            SnapshotId: 7,
+            PeriodFrom: new(2026, 7, 1),
+            PeriodTo: new(2026, 9, 30),
+            Revision: 2,
+            DocumentId: "12345678901",
+            CashBasis: true,
+            G1: 11000m,
+            Label1A: 1000m,
+            Label1B: 400m,
+            W1: 5000m,
+            W2: 1200m,
+            W5: 1200m,
+            Label5A: 800m,
+            Label7D: 50m,
+            Label8A: 3000m,
+            Label8B: 450m,
+            Label9: 2550m,
+            LabelsJson: """{"G1":11000,"G11":4400,"1A":1000,"1B":400,"W1":5000,"W2":1200,"W5":1200,"5A":800,"7D":50,"8A":3000,"8B":450,"9":2550}""",
+            Notes: "Lodged via ATO portal",
+            SavedBy: "tony@example.com",
+            SavedDate: new DateTime(2026, 10, 20, 9, 30, 0));
+
+        var bundle = BasSnapshotInterchange.Export("Demo Pty Ltd", [snap], new DateTime(2026, 10, 20, 10, 0, 0, DateTimeKind.Utc));
+        var json = BasSnapshotInterchange.Serialize(bundle);
+        var (parsed, error) = BasSnapshotInterchange.ParseJson(json);
+
+        Assert.Null(error);
+        Assert.NotNull(parsed);
+        Assert.Equal("bas-snapshot", parsed.Format);
+        Assert.Equal("1.0", parsed.Version);
+        Assert.Equal("Demo Pty Ltd", parsed.EntityName);
+        var item = Assert.Single(parsed.Snapshots);
+        Assert.Equal("2026-07-01", item.PeriodFrom);
+        Assert.Equal("2026-09-30", item.PeriodTo);
+        Assert.Equal(2, item.Revision);
+        Assert.Equal("12345678901", item.DocumentId);
+        Assert.True(item.CashBasis);
+        Assert.Equal(11000m, item.Labels["G1"]);
+        Assert.Equal(4400m, item.Labels["G11"]);
+        Assert.Equal(1200m, item.Labels["4"]);
+        Assert.Equal(2550m, item.Labels["9"]);
+
+        var (_, badErr) = BasSnapshotInterchange.ParseJson("""{"format":"other","snapshots":[]}""");
+        Assert.NotNull(badErr);
+    }
 }
