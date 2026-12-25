@@ -845,6 +845,11 @@ These tools have no REST path of their own; call them with `POST /api/v1/tools/{
 | `list_customers`, `list_suppliers`, `list_bills`, `get_bill` | |
 | `save_customer`, `save_supplier`, `save_invoice`, `save_bill` (`approve: true` posts), `send_invoice`, `add_invoice_payment`, `add_bill_payment` | yes |
 | `list_manual_prices`; `set_manual_price`, `delete_manual_price` | the last two |
+| Money: `get_spending_report`; `set_up_personal_spending`, `add_spending_category`, `save_spending_budget` | the last three |
+| Money: `list_personal_bills`; `save_personal_bill` (up to 100 at once, each saved on its own), `delete_personal_bill` | the last two |
+| Money: `get_cash_calendar` (`days` up to 366); `save_cash_calendar_accounts` | the last one |
+| Money: `list_savings_goals`; `save_savings_goal`, `delete_savings_goal` | the last two |
+| Money: `list_net_worth_snapshots`, `get_net_worth_snapshot`; `save_net_worth_snapshot` (any date; same date replaces), `delete_net_worth_snapshot` | the last two |
 
 `GET /api/v1/tools` lists every tool with its JSON Schema, and `POST /api/v1/tools/{name}` runs any tool with its
 arguments as the JSON body. Bodies use the same field names as the forms (for a trade: `date`, `type`, `market`,
