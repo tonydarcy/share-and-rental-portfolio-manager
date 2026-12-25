@@ -39,6 +39,13 @@ public static class ApiEndpoints
         Patch(api, "/portfolios/{portfolioId:int}/chart-of-accounts/{accountId:int}", "edit_ledger_account");
         Get(api, "/portfolios/{portfolioId:int}/tax-codes", "list_tax_codes");
         Post(api, "/portfolios/{portfolioId:int}/bank-imports", "import_bank_transactions");
+        Get(api, "/portfolios/{portfolioId:int}/bank-feed", "get_bank_feed");
+        Post(api, "/portfolios/{portfolioId:int}/bank-feed/connect", "connect_bank_feed");
+        Post(api, "/portfolios/{portfolioId:int}/bank-feed/refresh", "refresh_bank_feed_accounts");
+        Post(api, "/portfolios/{portfolioId:int}/bank-feed/links", "link_bank_feed_account");
+        Patch(api, "/portfolios/{portfolioId:int}/bank-feed/settings", "save_bank_feed_settings");
+        Post(api, "/portfolios/{portfolioId:int}/bank-feed/sync", "sync_bank_feed");
+        Delete(api, "/portfolios/{portfolioId:int}/bank-feed", "disconnect_bank_feed");
         Get(api, "/portfolios/{portfolioId:int}/unallocated", "list_unallocated");
         Get(api, "/portfolios/{portfolioId:int}/unallocated/{lineId:int}/matches", "find_bank_transaction_matches");
         Post(api, "/portfolios/{portfolioId:int}/unallocated/{lineId:int}/allocate", "allocate_bank_transaction");

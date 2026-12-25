@@ -219,7 +219,7 @@ over a SQL Server database whose stored procedures post the double-entry journal
   accounts are read only), manual journal entry and the journal history (only manual journals can be edited or
   deleted), QIF/OFX bank statement import with a preview and import history, bank feeds through Redbark
   (Bank > Bank feeds: the user's own Redbark API key, each Redbark account linked to a ledger bank account, new
-  posted transactions pulled daily or with Get new transactions into the same import, allocation rules run after), allocating imported lines to an
+  posted transactions pulled daily or with Get new transactions into the same import, allocation rules run after; the account dropdown is grouped cash, credit cards, loans, others by `BankFeedTargets`; Get older transactions goes back to a date for one or all accounts, in 90-day pieces, skipping lines already imported from a statement by day and amount; connector tools in `Api/AgentTools.BankFeeds.cs`), allocating imported lines to an
   account, a payout or a trade, and the trial balance, profit & loss, balance sheet and cash movement reports.
   On the profit & loss and balance sheet a sub-account (an account with a parent, e.g. each loan under Property Loans)
   shows indented under its parent, whose line is the total of them all.

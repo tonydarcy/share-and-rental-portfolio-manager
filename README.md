@@ -80,6 +80,10 @@ Live site: https://app.shareportfoliomanager.com. You can use it there, or run y
   New transactions then arrive daily, or when you press Get new transactions, just like an imported statement:
   allocation rules run on them and the rest wait on the Unallocated page. No transaction is imported twice; pending
   ones wait until the bank posts them. The site never sees your bank login, and the key is stored encrypted.
+  The account list puts cash accounts first, then credit cards, then loans. Get older transactions goes back to any
+  past date, for one account or all of them, skipping lines already imported from a statement file. Claude or another
+  AI assistant can do the whole setup through the site's connector (get_bank_feed, connect_bank_feed,
+  link_bank_feed_account, save_bank_feed_settings, sync_bank_feed).
 - A one-off Navexa import (from its CSV files) and an ongoing Navexa sync (with your Navexa API key), crypto included.
 - Crypto exchange exports: Coinbase, Swyftx, CoinSpot, Independent Reserve, and any CSV with a header row. Buys, sells,
   coin-for-coin swaps and rewards come in; deposits, withdrawals and wallet transfers are left out.

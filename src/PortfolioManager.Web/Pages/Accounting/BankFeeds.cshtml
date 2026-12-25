@@ -1,5 +1,6 @@
 @page
 @model PortfolioManager.Web.Pages.Accounting.BankFeedsModel
+@using PortfolioManager.Core.BankFeeds
 @{
     ViewData["Title"] = "Bank feeds";
     var c = Model.Connection;
@@ -76,6 +77,38 @@
     </div>
 </div>
 
+@{ var linked = Model.Accounts.Where(a => a.AccountId is not null).ToList(); }
+@if (linked.Count > 0)
+{
+    <div class="card shadow-sm mb-3">
+        <div class="card-body">
+            <h2 class="h5">Get older transactions</h2>
+            <p class="small text-muted mb-2">
+                Go back to an earlier date, for one account or all of them. Transactions already brought in by the feed aren't
+                added again, and ones already imported from a statement file (same day and amount) are skipped.
+                How far back you can go depends on your bank (often 12 months or more).
+            </p>
+            <form method="post" asp-page-handler="SyncBack" class="row g-2 align-items-end">
+                <div class="col-auto">
+                    <label for="Since" class="form-label">Back to</label>
+                    <input type="date" id="Since" name="Since" max="@DateTime.Today.ToString("yyyy-MM-dd")" class="form-control" required />
+                </div>
+                <div class="col-auto">
+                    <label for="SinceAccount" class="form-label">For</label>
+                    <select id="SinceAccount" name="SinceAccount" class="form-select">
+                        <option value="">All linked accounts</option>
+                        @foreach (var a in linked)
+                        {
+                            <option value="@a.ExternalId">@a.Name</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-auto"><button class="btn btn-outline-primary"><i class="bi bi-clock-history"></i> Get transactions</button></div>
+            </form>
+        </div>
+    </div>
+}
+
 <form method="post" asp-page-handler="Save">
     <div class="card shadow-sm mb-3">
         <div class="card-body">
@@ -103,9 +136,14 @@
                                 <td>
                                     <select name="Links[@i].AccountId" class="form-select form-select-sm">
                                         <option value="">Don't import</option>
-                                        @foreach (var b in Model.BankAccounts)
+                                        @foreach (var g in Model.BankAccounts.GroupBy(b => b.Kind))
                                         {
-                                            <option value="@b.AccountId" selected="@(b.AccountId == a.AccountId)">@b.DisplayName</option>
+                                            <optgroup label="@BankFeedTargets.Label(g.Key)">
+                                                @foreach (var b in g)
+                                                {
+                                                    <option value="@b.AccountId" selected="@(b.AccountId == a.AccountId)">@b.DisplayName</option>
+                                                }
+                                            </optgroup>
                                         }
                                     </select>
                                 </td>
