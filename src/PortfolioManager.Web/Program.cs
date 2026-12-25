@@ -169,6 +169,7 @@ builder.Services.AddScoped<PortfolioManager.Core.Money.PersonalBillService>();
 builder.Services.AddScoped<PortfolioManager.Core.Money.CashCalendarService>();
 builder.Services.AddScoped<PortfolioManager.Core.Money.SavingsGoalService>();
 builder.Services.AddScoped<PortfolioManager.Core.Money.NetWorthService>();
+builder.Services.AddScoped<PortfolioManager.Core.Money.NetWorthStarter>();
 builder.Services.AddScoped<ForeignCurrencyService>();
 builder.Services.AddSingleton(new PortfolioManager.Core.Reading.DocumentReadingOptions(
     builder.Configuration["DocumentReading:AnthropicApiKey"],

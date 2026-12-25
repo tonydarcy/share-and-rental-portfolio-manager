@@ -1,6 +1,4 @@
 using Microsoft.AspNetCore.Mvc;
-using PortfolioManager.Core.Accounting;
-using PortfolioManager.Core.Dashboard;
 using PortfolioManager.Core.Holdings;
 using PortfolioManager.Core.Money;
 using PortfolioManager.Web.Pages.Shared;
@@ -10,10 +8,10 @@ namespace PortfolioManager.Web.Pages.Money;
 
 /// <summary>
 /// Net worth over time: dated snapshots of what's owned and owed. A new snapshot starts from the last one, with the
-/// share portfolio's market value and the cash calendar's accounts filled in fresh.
+/// share portfolio's market value, the cash calendar's accounts, rental property values and loans and cards in the ledger filled in fresh.
 /// </summary>
-public class NetWorthModel(CurrentPortfolio current, NetWorthService netWorth, DashboardService dashboard, CashCalendarService cash,
-    ChartOfAccountsService chart, HoldingsService holdings, ILogger<NetWorthModel> logger) : BooksPageModel(current, logger)
+public class NetWorthModel(CurrentPortfolio current, NetWorthService netWorth, NetWorthStarter starter, HoldingsService holdings,
+    ILogger<NetWorthModel> logger) : BooksPageModel(current, logger)
 {
     public sealed class LineInput
     {
@@ -48,13 +46,7 @@ public class NetWorthModel(CurrentPortfolio current, NetWorthService netWorth, D
         }
         else
         {
-            var previous = Snapshots.Count > 0 ? await netWorth.GetLinesAsync(PortfolioId, Snapshots[^1].SnapshotId) : [];
-            var value = await dashboard.GetValueAsync(PortfolioId);
-            var names = (await chart.GetAccountsAsync(PortfolioId)).ToDictionary(a => a.AccountId, a => a.Name);
-            var accounts = new List<(string, decimal)>();
-            foreach (var id in await cash.GetAccountIdsAsync(PortfolioId))
-                accounts.Add((names.TryGetValue(id, out var n) ? n : $"Account {id}", await cash.BalanceAsync(PortfolioId, [id], Today)));
-            lines = NetWorthRules.Suggest(previous, value.TotalShareValue, accounts);
+            lines = await starter.SuggestAsync(PortfolioId, Today);
             OldPrices = (await holdings.GetHoldingsAsync(PortfolioId, null, true)).OldPrices;
             Date = Today;
         }

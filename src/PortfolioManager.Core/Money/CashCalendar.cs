@@ -7,7 +7,8 @@ using PortfolioManager.Core.Data;
 namespace PortfolioManager.Core.Money;
 
 /// <summary>One amount on a day of the cash calendar: money in is positive, a bill negative.</summary>
-public sealed record CashEvent(DateOnly Date, string Name, decimal Amount, bool IsIncome);
+/// <remarks>AccountId is the bank account it's paid from or into, when one is set (a transfer gives one event per account).</remarks>
+public sealed record CashEvent(DateOnly Date, string Name, decimal Amount, bool IsIncome, int? AccountId = null, bool IsTransfer = false);
 
 /// <summary>A day with something on it, and the cash left at the end of it.</summary>
 public sealed record CashDay(DateOnly Date, IReadOnlyList<CashEvent> Events, decimal Balance)
@@ -32,6 +33,9 @@ public static class CashCalendarRules
 {
     public const int DefaultDays = 60;
 
+    /// <summary>The forecast lengths the page offers (up to about six months, to catch rego and council rates).</summary>
+    public static readonly IReadOnlyList<int> DayChoices = [30, 60, 90, 120, 183];
+
     /// <summary>Every due date of an item from <paramref name="from"/> to <paramref name="to"/>, both included.</summary>
     public static IEnumerable<DateOnly> Occurrences(PersonalBill item, DateOnly from, DateOnly to)
     {
@@ -41,12 +45,13 @@ public static class CashCalendarRules
                 yield return item.DueDate;
             yield break;
         }
-        var first = PersonalBillRules.NextDue(item.DueDate, item.Frequency, from);
+        var m = item.Months;
+        var first = PersonalBillRules.NextDue(item.DueDate, item.Frequency, from, m);
         // Step from the saved date so month ends stay put
         var n = 0;
-        while (PersonalBillRules.Step(item.DueDate, item.Frequency, n) < first) n++;
-        while (PersonalBillRules.Step(item.DueDate, item.Frequency, n) > first) n--;
-        for (var d = PersonalBillRules.Step(item.DueDate, item.Frequency, n); d <= to; d = PersonalBillRules.Step(item.DueDate, item.Frequency, ++n))
+        while (PersonalBillRules.Step(item.DueDate, item.Frequency, n, m) < first) n++;
+        while (PersonalBillRules.Step(item.DueDate, item.Frequency, n, m) > first) n--;
+        for (var d = PersonalBillRules.Step(item.DueDate, item.Frequency, n, m); d <= to; d = PersonalBillRules.Step(item.DueDate, item.Frequency, ++n, m))
             yield return d;
     }
 
@@ -54,12 +59,46 @@ public static class CashCalendarRules
     /// The calendar from today for <paramref name="days"/> days. Sinking funds aren't spent on a date, so they're left out;
     /// switched-off items too.
     /// </summary>
-    public static CashCalendarReport Build(decimal opening, IEnumerable<PersonalBill> items, DateOnly today, int days = DefaultDays)
+    /// <param name="accounts">The accounts in the opening balance. A transfer counts only for the side in this list, so one
+    /// between two of them changes nothing and one out to another account is money gone.</param>
+    public static CashCalendarReport Build(decimal opening, IEnumerable<PersonalBill> items, DateOnly today, int days = DefaultDays,
+        IReadOnlyCollection<int>? accounts = null)
     {
         var to = today.AddDays(days - 1);
-        var events = items.Where(i => i.IsActive && !i.IsSinkingFund)
-            .SelectMany(i => Occurrences(i, today, to).Select(d => new CashEvent(d, i.Name, i.IsIncome ? i.Amount : -i.Amount, i.IsIncome)))
-            .GroupBy(e => e.Date).OrderBy(g => g.Key);
+        return FromEvents(opening, Events(items, today, to)
+            .Where(e => !e.IsTransfer || (e.AccountId is { } a && accounts?.Contains(a) == true)), today, to);
+    }
+
+    /// <summary>Each item's amounts from today to the last day; a transfer gives an amount out of one account and into the other.</summary>
+    public static IEnumerable<CashEvent> Events(IEnumerable<PersonalBill> items, DateOnly today, DateOnly to) =>
+        items.Where(i => i.IsActive && !i.IsSinkingFund).SelectMany(i => Occurrences(i, today, to).SelectMany(d => i.IsTransfer
+            ? new[]
+            {
+                new CashEvent(d, i.Name, -i.Amount, false, i.CashAccountId, true),
+                new CashEvent(d, i.Name, i.Amount, true, i.ToAccountId, true),
+            }
+            : [new CashEvent(d, i.Name, i.IsIncome ? i.Amount : -i.Amount, i.IsIncome, i.CashAccountId)]));
+
+    /// <summary>
+    /// One calendar per account, from its own balance today: pay, bills and one-offs paid from or into it, and transfers
+    /// in and out. Items with no account (or one not in the list) go in a last calendar keyed 0, "Not linked to an account",
+    /// when there are any. Together the accounts can look fine while one runs short; this shows which.
+    /// </summary>
+    public static IReadOnlyList<(int AccountId, CashCalendarReport Report)> BuildByAccount(IReadOnlyDictionary<int, decimal> openings,
+        IEnumerable<PersonalBill> items, DateOnly today, int days = DefaultDays)
+    {
+        var to = today.AddDays(days - 1);
+        var events = Events(items, today, to).ToList();
+        var list = openings.Select(o => (o.Key, FromEvents(o.Value, events.Where(e => e.AccountId == o.Key), today, to))).ToList();
+        var loose = events.Where(e => e.AccountId is not { } a || !openings.ContainsKey(a)).ToList();
+        if (loose.Count > 0)
+            list.Add((0, FromEvents(0, loose, today, to)));
+        return list;
+    }
+
+    private static CashCalendarReport FromEvents(decimal opening, IEnumerable<CashEvent> all, DateOnly today, DateOnly to)
+    {
+        var events = all.GroupBy(e => e.Date).OrderBy(g => g.Key);
         var balance = opening;
         var list = new List<CashDay>();
         foreach (var g in events)
@@ -123,8 +162,18 @@ public sealed class CashCalendarService(IDbConnectionFactory db, PersonalBillSer
 
     public async Task<CashCalendarReport> BuildAsync(int portfolioId, DateOnly today, int days = CashCalendarRules.DefaultDays)
     {
-        var opening = await BalanceAsync(portfolioId, await GetAccountIdsAsync(portfolioId), today);
-        return CashCalendarRules.Build(opening, await bills.GetBillsAsync(portfolioId), today, days);
+        var accounts = await GetAccountIdsAsync(portfolioId);
+        var opening = await BalanceAsync(portfolioId, accounts, today);
+        return CashCalendarRules.Build(opening, await bills.GetBillsAsync(portfolioId), today, days, accounts);
+    }
+
+    /// <summary>The calendar for each chosen account on its own (see <see cref="CashCalendarRules.BuildByAccount"/>).</summary>
+    public async Task<IReadOnlyList<(int AccountId, CashCalendarReport Report)>> BuildByAccountAsync(int portfolioId, DateOnly today, int days = CashCalendarRules.DefaultDays)
+    {
+        var openings = new Dictionary<int, decimal>();
+        foreach (var id in await GetAccountIdsAsync(portfolioId))
+            openings[id] = await BalanceAsync(portfolioId, [id], today);
+        return CashCalendarRules.BuildByAccount(openings, await bills.GetBillsAsync(portfolioId), today, days);
     }
 
     public async Task<ProcResult> SaveAccountsAsync(int portfolioId, IEnumerable<int> accountIds)

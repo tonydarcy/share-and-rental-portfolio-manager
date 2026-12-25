@@ -2,7 +2,11 @@ using System.Data;
 using System.Globalization;
 using System.Xml.Linq;
 using Dapper;
+using PortfolioManager.Core.Accounting;
+using PortfolioManager.Core.Dashboard;
 using PortfolioManager.Core.Data;
+using PortfolioManager.Core.Debt;
+using PortfolioManager.Core.TaxWork;
 
 namespace PortfolioManager.Core.Money;
 
@@ -35,18 +39,43 @@ public static class NetWorthRules
     /// The lines to start a new snapshot from: the last snapshot's lines (or the starters), with the figures the site
     /// knows (the share portfolio and each cash account) put in fresh. An account owed on (negative) is a liability.
     /// </summary>
-    public static IReadOnlyList<NetWorthLine> Suggest(IReadOnlyList<NetWorthLine> previous, decimal shareValue, IEnumerable<(string Name, decimal Balance)> accounts)
+    /// <param name="ledger">Other figures the site knows (rental properties, loans, cards): see <see cref="LedgerLines"/>.</param>
+    public static IReadOnlyList<NetWorthLine> Suggest(IReadOnlyList<NetWorthLine> previous, decimal shareValue, IEnumerable<(string Name, decimal Balance)> accounts,
+        IEnumerable<NetWorthLine>? ledger = null)
     {
         var live = new List<NetWorthLine>();
         if (shareValue != 0)
             live.Add(new NetWorthLine(SharesLine, Asset, Math.Abs(shareValue)));
         live.AddRange(accounts.Where(a => a.Balance != 0)
             .Select(a => new NetWorthLine(a.Name, a.Balance < 0 ? Liability : Asset, Math.Abs(a.Balance))));
+        foreach (var l in ledger ?? [])
+            if (l.Amount != 0 && !live.Any(x => x.Name.Equals(l.Name, StringComparison.OrdinalIgnoreCase)))
+                live.Add(l);
         var names = live.Select(l => l.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         // The last snapshot's other lines keep their amounts; starters it didn't use come back blank, as a reminder
         var rest = previous.Where(l => !names.Contains(l.Name)).ToList();
         var used = names.Concat(rest.Select(l => l.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return [.. live, .. rest, .. Starters.Where(l => !used.Contains(l.Name))];
+    }
+
+    /// <summary>
+    /// Figures from elsewhere in the site for a new snapshot: each active rental property with a value (the owner's share),
+    /// and each owned liability account with money owed that is a loan's account (Debt > Loans) or is named like a loan,
+    /// mortgage or card. Accounts already on the cash calendar are left out (they're added with the cash accounts).
+    /// </summary>
+    public static IReadOnlyList<NetWorthLine> LedgerLines(IEnumerable<RentalProperty> properties, IEnumerable<int> loanAccountIds,
+        IEnumerable<LoanLedgerAccount> accounts, IEnumerable<int> cashAccountIds)
+    {
+        var lines = properties.Where(p => p.Active && p.Value is > 0)
+            .Select(p => new NetWorthLine(p.Address, Asset, Math.Round(p.Value!.Value * p.OwnershipPct / 100m, 2, MidpointRounding.AwayFromZero)))
+            .Where(l => l.Amount > 0).ToList();
+        var loans = loanAccountIds.ToHashSet();
+        var cash = cashAccountIds.ToHashSet();
+        string[] words = ["loan", "mortgage", "card"];
+        lines.AddRange(accounts.Where(a => a.Type == "Liability" && a.Balance > 0 && !cash.Contains(a.Id)
+                && (loans.Contains(a.Id) || words.Any(w => a.Name.Contains(w, StringComparison.OrdinalIgnoreCase))))
+            .Select(a => new NetWorthLine(a.Name, Liability, a.Balance)));
+        return lines;
     }
 
     public static (decimal Assets, decimal Liabilities) Totals(IEnumerable<NetWorthLine> lines)
@@ -147,5 +176,27 @@ public static class FireRules
             if (path[i] >= target)
                 return i;
         return null;
+    }
+}
+
+/// <summary>The lines a new net worth snapshot starts from, gathered from the rest of the site.</summary>
+public sealed class NetWorthStarter(NetWorthService netWorth, DashboardService dashboard, CashCalendarService cash,
+    ChartOfAccountsService chart, RentalService rentals, LoanService loans)
+{
+    public async Task<IReadOnlyList<NetWorthLine>> SuggestAsync(int portfolioId, DateOnly today)
+    {
+        var snapshots = await netWorth.GetSnapshotsAsync(portfolioId);
+        var previous = snapshots.Count > 0 ? await netWorth.GetLinesAsync(portfolioId, snapshots[^1].SnapshotId) : [];
+        var value = await dashboard.GetValueAsync(portfolioId);
+        var names = (await chart.GetAccountsAsync(portfolioId)).ToDictionary(a => a.AccountId, a => a.Name);
+        var cashIds = await cash.GetAccountIdsAsync(portfolioId);
+        var accounts = new List<(string, decimal)>();
+        foreach (var id in cashIds)
+            accounts.Add((names.TryGetValue(id, out var n) ? n : $"Account {id}", await cash.BalanceAsync(portfolioId, [id], today)));
+        var (loanList, _) = await loans.GetAsync(portfolioId);
+        var ledger = NetWorthRules.LedgerLines(await rentals.GetPropertiesAsync(portfolioId),
+            loanList.Where(l => l.AccountId is not null).Select(l => l.AccountId!.Value),
+            await loans.GetLedgerAccountsAsync(portfolioId), cashIds);
+        return NetWorthRules.Suggest(previous, value.TotalShareValue, accounts, ledger);
     }
 }
