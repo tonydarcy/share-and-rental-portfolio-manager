@@ -15,6 +15,17 @@
     return;
 }
 
+@if (Model.Summary.OldPrices.Count > 0)
+{
+    <div class="alert alert-warning">
+        <i class="bi bi-exclamation-triangle"></i>
+        Some prices are more than @PortfolioManager.Core.Prices.PriceAge.MaxTradingDays trading days old, so their market value and gain are out of date:
+        <strong>@string.Join(", ", Model.Summary.OldPrices)</strong>.
+        Their price dates are shown in red below. If most of your holdings are flagged, the daily price update has probably stopped;
+        tell the site administrator.
+    </div>
+}
+
 <form method="get" class="card shadow-sm mb-3">
     <div class="card-body py-2 d-flex flex-wrap gap-3 align-items-center">
         @if (Model.Groups.Count > 0)
@@ -66,7 +77,17 @@
                         <td class="fw-bold">@h.StockCode</td>
                         <td class="text-muted small">@h.ExchangeCode</td>
                         <td class="text-end">@h.Units.ToString("#,##0.########")</td>
-                        <td class="text-end">@h.Price.ToString("C")</td>
+                        <td class="text-end">
+                            @h.Price.ToString("C")
+                            @if (h.PriceDate is { } priceDate)
+                            {
+                                <div class="small @(h.PriceIsOld ? "text-danger fw-semibold" : "text-muted")" title="Date of this price">@priceDate.ToString("d MMM yyyy")</div>
+                            }
+                            else if (h.PriceIsOld)
+                            {
+                                <div class="small text-danger fw-semibold">No price</div>
+                            }
+                        </td>
                         <td class="text-end">@h.MarketValue.ToString("C")</td>
                         <td class="text-end @HoldingsModel.ProfitClass(h.CapitalGain)">@h.CapitalGain.ToString("C")</td>
                         <td class="text-end">@h.Payouts.ToString("C")</td>
@@ -92,4 +113,4 @@
         </table>
     </div>
 </div>
-<p class="text-muted small mt-2">Values are in the portfolio's currency, using the latest prices on file.</p>
+<p class="text-muted small mt-2">Values are in the portfolio's currency, using the latest prices on file. The date under each price is the day it is from.</p>

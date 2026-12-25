@@ -38,9 +38,6 @@ public static class DashboardFigures
 {
     public const string DefaultPeriod = "FYTD";
 
-    /// <summary>A price older than this many days is flagged (covers a weekend and a public holiday).</summary>
-    public const int StalePriceDays = 5;
-
     /// <summary>How close to the year end the "sell losers before the year ends?" hint shows.</summary>
     public const int HarvestDays = 60;
 
@@ -209,18 +206,6 @@ public static class DashboardFigures
             _ => new DateOnly(next.Year, next.Month, 28),
         };
     }
-
-    /// <summary>Open holdings whose latest price is older than <see cref="StalePriceDays"/>, or that have no price at all.</summary>
-    public static IReadOnlyList<Holding> StalePrices(IEnumerable<Holding> holdings, IReadOnlyDictionary<string, DateTime> lastPrice, DateOnly today)
-    {
-        var cutoff = today.AddDays(-StalePriceDays).ToDateTime(TimeOnly.MinValue);
-        return holdings
-            .Where(h => h.Units > 0 && !h.ExchangeCode.Equals(PerformanceCalculator.ForexExchange, StringComparison.OrdinalIgnoreCase))
-            .Where(h => !lastPrice.TryGetValue(PriceKey(h.ExchangeCode, h.StockCode), out var d) || d < cutoff)
-            .ToList();
-    }
-
-    public static string PriceKey(string exchange, string code) => $"{exchange.Trim().ToUpperInvariant()}:{code.Trim().ToUpperInvariant()}";
 
     /// <summary>Open holdings with no cost recorded, which makes their gains and tax wrong.</summary>
     public static IReadOnlyList<Holding> MissingCost(IEnumerable<Holding> holdings) =>

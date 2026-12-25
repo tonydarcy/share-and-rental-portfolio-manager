@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using PortfolioManager.Core.Accounting;
 using PortfolioManager.Core.Dashboard;
+using PortfolioManager.Core.Holdings;
 using PortfolioManager.Core.Money;
 using PortfolioManager.Web.Pages.Shared;
 using PortfolioManager.Web.Services;
@@ -12,7 +13,7 @@ namespace PortfolioManager.Web.Pages.Money;
 /// share portfolio's market value and the cash calendar's accounts filled in fresh.
 /// </summary>
 public class NetWorthModel(CurrentPortfolio current, NetWorthService netWorth, DashboardService dashboard, CashCalendarService cash,
-    ChartOfAccountsService chart, ILogger<NetWorthModel> logger) : BooksPageModel(current, logger)
+    ChartOfAccountsService chart, HoldingsService holdings, ILogger<NetWorthModel> logger) : BooksPageModel(current, logger)
 {
     public sealed class LineInput
     {
@@ -28,6 +29,9 @@ public class NetWorthModel(CurrentPortfolio current, NetWorthService netWorth, D
 
     public IReadOnlyList<NetWorthSnapshot> Snapshots { get; private set; } = [];
     public NetWorthSnapshot? Editing { get; private set; }
+
+    /// <summary>Held stocks whose price is out of date, so the suggested share value is too.</summary>
+    public IReadOnlyList<string> OldPrices { get; private set; } = [];
 
     public async Task OnGetAsync()
     {
@@ -51,6 +55,7 @@ public class NetWorthModel(CurrentPortfolio current, NetWorthService netWorth, D
             foreach (var id in await cash.GetAccountIdsAsync(PortfolioId))
                 accounts.Add((names.TryGetValue(id, out var n) ? n : $"Account {id}", await cash.BalanceAsync(PortfolioId, [id], Today)));
             lines = NetWorthRules.Suggest(previous, value.TotalShareValue, accounts);
+            OldPrices = (await holdings.GetHoldingsAsync(PortfolioId, null, true)).OldPrices;
             Date = Today;
         }
         Lines = [.. lines.Select(l => new LineInput { Name = l.Name, Kind = l.Kind, Amount = l.Amount == 0 ? null : l.Amount }),

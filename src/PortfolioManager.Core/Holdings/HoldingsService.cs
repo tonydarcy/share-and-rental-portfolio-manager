@@ -1,6 +1,7 @@
 using System.Data;
 using Dapper;
 using PortfolioManager.Core.Data;
+using PortfolioManager.Core.Prices;
 
 namespace PortfolioManager.Core.Holdings;
 
@@ -14,12 +15,18 @@ public sealed record Holding(
     decimal Payouts,
     decimal TotalProfit,
     string Trend,
-    decimal Cost = 0);
+    decimal Cost = 0,
+    DateOnly? PriceDate = null,
+    bool PriceIsOld = false);
 
 /// <summary>Cost is buys less sales and returns of capital, in portfolio currency.</summary>
 public sealed record HoldingsTotal(decimal MarketValue, decimal CapitalGain, decimal Payouts, decimal TotalProfit, decimal Cost = 0);
 
-public sealed record HoldingsSummary(IReadOnlyList<Holding> Holdings, HoldingsTotal Total);
+public sealed record HoldingsSummary(IReadOnlyList<Holding> Holdings, HoldingsTotal Total)
+{
+    /// <summary>Codes of held stocks whose market price is missing or more than <see cref="PriceAge.MaxTradingDays"/> trading days old.</summary>
+    public IReadOnlyList<string> OldPrices => Holdings.Where(h => h.PriceIsOld).Select(h => h.StockCode).ToList();
+}
 
 public sealed record CustomGroup(int GroupId, string Name);
 
@@ -47,7 +54,35 @@ public sealed class HoldingsService(IDbConnectionFactory db)
         var rows = await con.QueryAsync("GetProfitSummaryv2",
             new { iUserID = portfolioId, iGroupID = groupId, bShowOpenPositionsOnly = openOnly, bShowTotalRows = true },
             commandType: CommandType.StoredProcedure);
-        return Map(rows.Cast<IDictionary<string, object?>>());
+        var summary = Map(rows.Cast<IDictionary<string, object?>>());
+
+        // The date of the price each holding is valued at: the newest cache row, as GetProfitSummaryv2 reads it
+        var dates = await con.QueryAsync<(string Exchange, string Code, DateTime Date)>("""
+            SELECT C.strStockExchangeCode, C.strStockCode, MAX(C.dtmDetailsAsAtDate)
+            FROM tblSharePriceCache C
+            WHERE EXISTS (SELECT 1 FROM tblShareTrades T
+                          WHERE T.iUserID = @portfolioId AND T.strStockCode = C.strStockCode AND T.strStockExchangeCode = C.strStockExchangeCode)
+            GROUP BY C.strStockExchangeCode, C.strStockCode
+            """, new { portfolioId });
+        return WithPriceDates(summary, dates.Select(d => (d.Exchange, d.Code, DateOnly.FromDateTime(d.Date))), DateOnly.FromDateTime(DateTime.Now));
+    }
+
+    /// <summary>Adds each holding's price date and flags old prices (see <see cref="PriceAge"/>); only held units are flagged.</summary>
+    public static HoldingsSummary WithPriceDates(HoldingsSummary summary, IEnumerable<(string Exchange, string Code, DateOnly Date)> dates, DateOnly today)
+    {
+        var byKey = new Dictionary<string, DateOnly>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (exchange, code, date) in dates)
+        {
+            var key = $"{exchange?.Trim()}:{code?.Trim()}";
+            if (!byKey.TryGetValue(key, out var d) || date > d)
+                byKey[key] = date;
+        }
+        var holdings = summary.Holdings.Select(h =>
+        {
+            DateOnly? date = byKey.TryGetValue($"{h.ExchangeCode.Trim()}:{h.StockCode.Trim()}", out var d) ? d : null;
+            return h with { PriceDate = date, PriceIsOld = h.Units > 0 && PriceAge.IsOld(h.ExchangeCode, date, today) };
+        }).ToList();
+        return summary with { Holdings = holdings };
     }
 
     /// <summary>

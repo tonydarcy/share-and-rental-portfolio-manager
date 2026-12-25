@@ -780,6 +780,9 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
   `uspDeleteNetWorthSnapshot`), and has `uspGetMenuUsage` also count goals and snapshots for `HasMoney`. Run after `-03`.
 - `2026-12-25-05-bank-rule-conditions.sql`: bank rules can be limited to one bank account and can record a rental entry for a
   property; the Unallocated list shows each line's bank account, and a bank feed sync applies rules to its new lines only. Run after `-04`.
+- `2026-12-25-10-price-update-runs.sql`: adds `tblPriceUpdateRuns`, where the daily price updater saves each run. The
+  site admin sees the last runs on Import > Prices and a dashboard warning when it stops, and gets an email when email is
+  set up. Until it is run, the updater logs a warning and carries on.
 
 ## API and MCP server
 
@@ -847,6 +850,11 @@ These tools have no REST path of their own; call them with `POST /api/v1/tools/{
 | `list_customers`, `list_suppliers`, `list_bills`, `get_bill` | |
 | `save_customer`, `save_supplier`, `save_invoice`, `save_bill` (`approve: true` posts), `send_invoice`, `add_invoice_payment`, `add_bill_payment` | yes |
 | `list_manual_prices`; `set_manual_price`, `delete_manual_price` | the last two |
+| Money: `get_spending_report`; `set_up_personal_spending`, `add_spending_category`, `save_spending_budget` | the last three |
+| Money: `list_personal_bills`; `save_personal_bill` (up to 100 at once, each saved on its own), `delete_personal_bill` | the last two |
+| Money: `get_cash_calendar` (`days` up to 366); `save_cash_calendar_accounts` | the last one |
+| Money: `list_savings_goals`; `save_savings_goal`, `delete_savings_goal` | the last two |
+| Money: `list_net_worth_snapshots`, `get_net_worth_snapshot`; `save_net_worth_snapshot` (any date; same date replaces), `delete_net_worth_snapshot` | the last two |
 
 `GET /api/v1/tools` lists every tool with its JSON Schema, and `POST /api/v1/tools/{name}` runs any tool with its
 arguments as the JSON body. Bodies use the same field names as the forms (for a trade: `date`, `type`, `market`,
@@ -924,6 +932,10 @@ Each run it:
 4. runs `uspUpdateMissingSharePriceTrendsByDateAndExchange` for each exchange until it says it has finished, as the
    legacy upload does, so the 200-day average and trend on the Holdings page stay up to date.
 
+If a symbol's newest price on file is older than those 10 days (the updater was stopped, or the key ran out), it fetches
+from the day after that price instead, up to `Prices:MaxCatchUpDays` (1000) back, so a long gap fills itself on the
+next run that works (still one API call per symbol). Set it to `0` to turn this off.
+
 A symbol that fails (unknown ticker, rate limit, network error) is logged and skipped; the rest still update.
 If the API key is wrong or the daily API allowance is used up, it stops asking and says so.
 At the end it logs how many symbols were updated and lists any that were not.
@@ -937,7 +949,17 @@ the franking taken from the last payout of the same stock. "Add payout" saves it
 when the currency is the portfolio's, the franking is known and the last dividend wasn't reinvested, otherwise "Review"
 opens the Add payout (or Add DRP) page filled in. A split is recorded through `uspApplyStockSplit`. EODHD's feeds have no
 franking or DRP prices, so check each one against the statement.
-Exit code: `0` all fine, `1` some symbols or trends failed, `2` not configured or could not run (e.g. database down).
+Exit code: `0` all fine, `1` some symbols or trends failed, `2` not configured, could not run (e.g. database down) or
+updated nothing at all (e.g. a bad key). Each run is saved in `tblPriceUpdateRuns` (migration
+`2026-12-25-10-price-update-runs.sql`): the site admin sees the last runs on **Import > Prices**, the dashboard warns
+them when no run has worked for two days, and, when email is set up, the site emails the logins in `SiteAdminUserIds`
+once each time that happens.
+
+### Out-of-date prices
+
+Holdings, the dashboard, Net worth and the connector's `get_holdings` show each price's date and flag a market price
+more than 5 trading days old (weekdays; hand-entered prices for funds, property, unlisted shares and other assets, and
+currency rates, are never flagged). If many are flagged at once, the updater has probably stopped: check Import > Prices.
 
 ### EODHD account
 

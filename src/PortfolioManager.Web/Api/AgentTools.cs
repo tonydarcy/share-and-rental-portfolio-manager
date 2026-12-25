@@ -28,7 +28,7 @@ public sealed partial class AgentTools
 
     public AgentTools()
     {
-        All = [.. Build(), .. BuildBooks(), .. BuildBankCoding(), .. BuildBasAndExport(), .. BuildProperty(), .. BuildAccounts(), .. BuildBankFeeds(), .. BuildMobile(), .. BuildLedgerTools()];
+        All = [.. Build(), .. BuildBooks(), .. BuildBankCoding(), .. BuildBasAndExport(), .. BuildProperty(), .. BuildAccounts(), .. BuildBankFeeds(), .. BuildMobile(), .. BuildMoney(), .. BuildLedgerTools()];
         _byName = All.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
     }
 
@@ -43,7 +43,9 @@ public sealed partial class AgentTools
             false, new ToolSchema().Build(), ListPortfolios, NeedsPortfolio: false),
 
         new("get_holdings", "Holdings",
-            "Each holding in the portfolio with units, cost (buys less sales and returns of capital), market value, capital gain, payouts and total profit, plus totals.",
+            "Each holding in the portfolio with units, cost (buys less sales and returns of capital), market value, capital gain, payouts and total profit, plus totals. "
+            + "priceDate is the date of the price used; priceIsOld is true when a market price is missing or more than 5 trading days old "
+            + "(hand-entered prices are never flagged), and oldPrices lists those codes: say so before quoting values, as they are out of date.",
             false, new ToolSchema().Portfolio().Bool("openOnly", "Only holdings with units left (default true).").Build(),
             async c => await c.Service<HoldingsService>().GetHoldingsAsync(c.PortfolioId, null, c.Bool("openOnly", true))),
 

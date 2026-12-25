@@ -15,6 +15,10 @@ public interface IPriceStore
 
     /// <summary>Works out the 200-day average / trend for new prices on one exchange, like the legacy upload. Returns the number of passes.</summary>
     Task<int> UpdateTrendsAsync(string exchangeCode, CancellationToken ct = default);
+
+    /// <summary>The newest price date on file for each symbol, so a run after a gap can fetch the missing days.</summary>
+    Task<IReadOnlyDictionary<PriceSymbol, DateOnly>> GetLatestDatesAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyDictionary<PriceSymbol, DateOnly>>(new Dictionary<PriceSymbol, DateOnly>());
 }
 
 /// <param name="alwaysUpdate">Extra symbols fetched even when nobody holds them, such as a benchmark ETF.</param>
@@ -85,6 +89,25 @@ public sealed partial class PriceStore(IDbConnectionFactory db, IEnumerable<Pric
             dblClosePrice = price.Close,
             iVolume = price.Volume ?? 0,
         }, commandType: CommandType.StoredProcedure, cancellationToken: ct));
+    }
+
+    public async Task<IReadOnlyDictionary<PriceSymbol, DateOnly>> GetLatestDatesAsync(CancellationToken ct = default)
+    {
+        await using var con = db.Create();
+        // The cache keeps the newest row of each symbol, the same row the holdings figures use
+        var rows = await con.QueryAsync<(string Exchange, string Code, DateTime Date)>(new CommandDefinition(
+            "SELECT strStockExchangeCode, strStockCode, MAX(dtmDetailsAsAtDate) FROM tblSharePriceCache " +
+            "WHERE dblClosePrice > 0 GROUP BY strStockExchangeCode, strStockCode",
+            cancellationToken: ct));
+        var dates = new Dictionary<PriceSymbol, DateOnly>();
+        foreach (var r in rows)
+        {
+            var symbol = new PriceSymbol((r.Exchange ?? "").Trim().ToUpperInvariant(), (r.Code ?? "").Trim().ToUpperInvariant());
+            var date = DateOnly.FromDateTime(r.Date);
+            if (!dates.TryGetValue(symbol, out var d) || date > d)
+                dates[symbol] = date;
+        }
+        return dates;
     }
 
     public async Task<int> UpdateTrendsAsync(string exchangeCode, CancellationToken ct = default)
