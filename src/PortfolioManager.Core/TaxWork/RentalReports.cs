@@ -153,6 +153,8 @@ public static class RentalReview
         var flags = new List<RentalFlag>();
         void Flag(string text) => flags.Add(new RentalFlag(p.Id, p.Address, text));
 
+        if (y.InterestWarning is { } interest)
+            Flag(interest);
         if (y.WholeInterest > 0 && y.WholeIncome == 0)
             Flag("Interest is claimed but there is no rent. Check the property was genuinely available for rent.");
         if (y.Amount(RentalCategories.Repairs) >= LargeRepair || repairJobs.Any(c => c >= LargeRepair))

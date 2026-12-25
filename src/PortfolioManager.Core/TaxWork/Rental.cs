@@ -255,7 +255,8 @@ public sealed record RentalScheduleLine(string Name, decimal Whole, decimal Shar
 /// <summary>
 /// A property's schedule for a year: the whole property's figures and the owner's share. Amounts are what was keyed on the
 /// Rental properties page; Linked are filled in from agent statements, the maintenance log, the rent ledger and bills
-/// passed on to the tenant (negative). LoanInterest, when loans are linked, replaces the interest figures.
+/// passed on to the tenant (negative). LoanInterest, when linked loans show interest for the year, replaces the interest
+/// figures (so the same interest isn't counted twice); nil from the loans never replaces interest that was recorded.
 /// Expenses are cut to the private use factor; income isn't.
 /// </summary>
 public sealed record RentalPropertyYear(RentalProperty Property, int Year, IReadOnlyDictionary<string, decimal> Amounts, IReadOnlyList<AssetYear> Assets,
@@ -280,9 +281,35 @@ public sealed record RentalPropertyYear(RentalProperty Property, int Year, IRead
     public decimal CapitalAllowances => Assets.Where(a => a.Asset.IsPlant).Sum(a => a.Deduction) + BalancingDeduction;
     public decimal CapitalWorks => Assets.Where(a => !a.Asset.IsPlant).Sum(a => a.Deduction);
 
+    /// <summary>Interest recorded against the property itself (keyed amounts and rental entries).</summary>
+    public decimal RecordedInterest => Amount(RentalCategories.Interest);
+
+    /// <summary>True when the linked loans' interest is used in place of the recorded interest.</summary>
+    public bool InterestFromLoans => LoanInterest is { } loans && loans != 0;
+
+    /// <summary>The interest line before private use: the linked loans' figure when they show any, otherwise what was recorded.</summary>
+    public decimal InterestUsed => InterestFromLoans ? LoanInterest!.Value : RecordedInterest;
+
+    /// <summary>
+    /// A warning when the linked loans and the recorded interest disagree, or loans are linked but show no interest, so the
+    /// schedule never silently loses or swaps interest. Null when there is nothing to check.
+    /// </summary>
+    public string? InterestWarning => LoanInterest switch
+    {
+        null => null,
+        0 when RecordedInterest != 0 => $"The linked loans show no interest this year, so the {RecordedInterest:C} recorded against the property is used. Check the loan's interest account.",
+        0 => "Loans are linked to this property but show no interest this year, and none is recorded against the property.",
+        { } loans when RecordedInterest != 0 && RecordedInterest != loans =>
+            $"The linked loans show {loans:C} of interest but {RecordedInterest:C} is recorded against the property. The loans' figure is used; check neither is missing or counted twice.",
+        _ => null,
+    };
+
+    /// <summary>Rent came in but weeks rented wasn't entered (the schedule asks for it rather than showing 0).</summary>
+    public bool WeeksMissing => Weeks == 0 && Amount(RentalCategories.GrossRent) > 0;
+
     private decimal Keyed(RentalLabel label) =>
-        label == RentalLabel.Interest && LoanInterest is { } loans
-            ? loans
+        label == RentalLabel.Interest
+            ? RentalCategories.All.Where(c => c.Label == label && c.Key != RentalCategories.Interest).Sum(c => Amount(c.Key)) + InterestUsed
             : RentalCategories.All.Where(c => c.Label == label).Sum(c => Amount(c.Key));
 
     public decimal WholeIncome => Keyed(RentalLabel.Income) + BalancingIncome;
@@ -319,7 +346,7 @@ public sealed record RentalPropertyYear(RentalProperty Property, int Year, IRead
                 Add("Capital works deductions", Use(Amount(c.Key) + CapitalWorks), RentalLabel.CapitalWorks);
                 continue;
             }
-            var whole = c.Key == RentalCategories.Interest && LoanInterest is { } loans ? loans : Amount(c.Key);
+            var whole = c.Key == RentalCategories.Interest ? InterestUsed : Amount(c.Key);
             Add(c.Name, c.Label == RentalLabel.None ? whole : Use(whole), c.Label);
         }
         return lines;
