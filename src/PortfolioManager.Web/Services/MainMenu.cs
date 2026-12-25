@@ -249,6 +249,7 @@ public static class MainMenu
                     new("Unallocated transactions", "/Accounting/Unallocated") { Keywords = "code coding" },
                     new("Allocation rules", "/Accounting/Rules"),
                     new("Bank reconciliation", "/Accounting/Reconcile"),
+                    new("Health check", "/Accounting/HealthCheck") { Keywords = "problems gaps check books" },
                 ]),
                 new("Reports", [
                     new("Trial balance", "/Accounting/TrialBalance"),

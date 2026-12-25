@@ -28,7 +28,7 @@ public sealed partial class AgentTools
 
     public AgentTools()
     {
-        All = [.. Build(), .. BuildBooks(), .. BuildBankCoding(), .. BuildBasAndExport(), .. BuildProperty(), .. BuildAccounts(), .. BuildBankFeeds(), .. BuildMobile()];
+        All = [.. Build(), .. BuildBooks(), .. BuildBankCoding(), .. BuildBasAndExport(), .. BuildProperty(), .. BuildAccounts(), .. BuildBankFeeds(), .. BuildMobile(), .. BuildLedgerTools()];
         _byName = All.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
     }
 
@@ -191,9 +191,12 @@ public sealed partial class AgentTools
             ImportBank),
 
         new("list_unallocated", "List unallocated bank transactions",
-            "Imported bank lines still waiting to be allocated. Amount is positive for a deposit.",
-            false, new ToolSchema().Portfolio().Build(),
-            async c => await c.Service<BankImportService>().GetUnallocatedAsync(c.PortfolioId)),
+            "Imported bank lines still waiting to be allocated. Amount is positive for a deposit. Each line has the bank account it was "
+            + "imported into (bankAccountId, bankAccountName) and its import batch.",
+            false, new ToolSchema().Portfolio()
+                .Int("bankAccountId", "Only lines from this bank account").Build(),
+            async c => (await c.Service<BankImportService>().GetUnallocatedAsync(c.PortfolioId))
+                .Where(l => c.Int("bankAccountId") is not { } bank || l.BankAccountId == bank).ToList()),
 
         new("find_bank_transaction_matches", "Find matches for a bank transaction",
             "Payouts (for a deposit) and trades whose cash matches an unallocated bank line, for match_bank_transaction.",

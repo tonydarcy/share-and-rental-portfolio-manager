@@ -107,6 +107,8 @@ builder.Services.AddScoped<LedgerReportService>();
 builder.Services.AddScoped<RealisedGainService>();
 builder.Services.AddScoped<DoubleEntryConversionService>();
 builder.Services.AddScoped<BankImportService>();
+builder.Services.AddScoped<AccountTransactionsService>();
+builder.Services.AddScoped<BooksHealthCheckService>();
 builder.Services.AddScoped<BankUndoService>();
 builder.Services.AddHttpClient<PortfolioManager.Core.BankFeeds.RedbarkApiClient>(client =>
 {

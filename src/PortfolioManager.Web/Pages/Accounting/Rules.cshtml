@@ -237,6 +237,44 @@
                         </select>
                     </div>
                 }
+                @if (!Model.Input.IsPractice)
+                {
+                    <div class="col-md-6">
+                        <label asp-for="Input.BankAccountId" class="form-label small mb-1">Only for lines in this bank account</label>
+                        <select asp-for="Input.BankAccountId" class="form-select form-select-sm">
+                            <option value="">Any bank account</option>
+                            @foreach (var a in Model.Accounts)
+                            {
+                                <option value="@a.AccountId">@a.DisplayName</option>
+                            }
+                        </select>
+                        <div class="form-text small">Useful when several accounts have the same description, e.g. loan interest.</div>
+                    </div>
+                    @if (Model.Properties.Count > 0)
+                    {
+                        <div class="col-md-3">
+                            <label asp-for="Input.PropertyCode" class="form-label small mb-1">Rental property</label>
+                            <select asp-for="Input.PropertyCode" class="form-select form-select-sm">
+                                <option value="">None</option>
+                                @foreach (var p in Model.Properties)
+                                {
+                                    <option value="@p.PayoutCode!.Trim().ToUpperInvariant()">@p.Address</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label asp-for="Input.RentalField" class="form-label small mb-1">Rental amount</label>
+                            <select asp-for="Input.RentalField" class="form-select form-select-sm">
+                                <option value="">Choose</option>
+                                @foreach (var f in PortfolioManager.Core.Payouts.RentalPayoutInput.Fields)
+                                {
+                                    <option value="@f.Column">@f.Label</option>
+                                }
+                            </select>
+                            <div class="form-text small">With a property, each line becomes a rental entry on its schedule (the account above is not used).</div>
+                        </div>
+                    }
+                }
                 <div class="col-md-3">
                     <label asp-for="Input.AmountMin" class="form-label small mb-1">Min amount ($)</label>
                     <input asp-for="Input.AmountMin" type="number" step="0.01" min="0" class="form-control form-control-sm" placeholder="Any" />

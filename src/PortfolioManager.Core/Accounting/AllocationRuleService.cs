@@ -50,9 +50,15 @@ public sealed record AllocationRule(
     string? ExternalGlCode = null,
     string? SupplierAbn = null,
     decimal PersonalUsePct = 0m,
-    DateTime? UpdatedUtc = null)
+    DateTime? UpdatedUtc = null,
+    int? BankAccountId = null,
+    string? PropertyCode = null,
+    string? RentalField = null)
 {
     public const int MaxWords = 5;
+
+    /// <summary>The rule records a rental entry for a property instead of allocating to an account.</summary>
+    public bool IsRental => !string.IsNullOrWhiteSpace(PropertyCode) && RentalField is not null;
 
     /// <summary>All required phrases/words (Contains plus up to 4 extra terms from ContainsAll).</summary>
     public IReadOnlyList<string> IncludeWords => ParseTerms(Contains, ContainsAll, MaxWords);
@@ -68,8 +74,12 @@ public sealed record AllocationRule(
     {
         if (!IsActive)
             return "Inactive";
-        if (AccountId <= 0)
+        if (AccountId <= 0 && !IsRental)
             return AccountNumber is { } num ? $"Account #{num} is not in this portfolio" : "Target account missing";
+        if (BankAccountId is { } bank && line.BankAccountId is { } lineBank && lineBank != bank)
+            return "Different bank account";
+        if (BankAccountId is not null && line.BankAccountId is null && line.LineId > 0)
+            return "Bank account not known for this line";
         if (Direction == RuleDirection.Deposit && !line.IsDeposit)
             return "Deposits only";
         if (Direction == RuleDirection.Withdrawal && line.IsDeposit)
@@ -309,6 +319,15 @@ public sealed class AllocationRuleInput
     public decimal PersonalUsePct { get; set; }
     public string? RuleUid { get; set; }
     public DateTime? UpdatedUtc { get; set; }
+
+    /// <summary>Only lines imported into this ledger bank account (portfolio rules only).</summary>
+    public int? BankAccountId { get; set; }
+
+    /// <summary>With <see cref="RentalField"/>: record a rental entry for the property with this payout code instead.</summary>
+    public string? PropertyCode { get; set; }
+
+    /// <summary>The rental amount (a RentalPayoutInput.Fields column, e.g. dblInterestOnLoansExpenseAmount) the whole line goes to.</summary>
+    public string? RentalField { get; set; }
 }
 
 public sealed record RulePreviewMatch(UnallocatedLine Line, AllocationRule Rule);
@@ -357,7 +376,79 @@ public sealed class AllocationRuleService(
     {
         await using var con = db.Create();
         var rows = await con.QueryAsync("uspGetAllocationRules", new { iUserId = portfolioId }, commandType: CommandType.StoredProcedure);
-        return Map(rows.Cast<IDictionary<string, object?>>());
+        var rules = Map(rows.Cast<IDictionary<string, object?>>());
+        try
+        {
+            var extra = (await con.QueryAsync<(int RuleId, int? BankAccountId, string? PropertyCode, string? RentalField)>("""
+                SELECT iRuleID, iBankAccountID, strPropertyCode, strRentalField FROM tblAllocationRule
+                WHERE iUserID = @portfolioId AND (iBankAccountID IS NOT NULL OR strPropertyCode IS NOT NULL)
+                """, new { portfolioId })).ToDictionary(r => r.RuleId);
+            if (extra.Count == 0)
+                return rules;
+            return rules.Select(r => extra.TryGetValue(r.RuleId, out var e)
+                ? r with { BankAccountId = e.BankAccountId, PropertyCode = e.PropertyCode, RentalField = e.RentalField }
+                : r).ToList();
+        }
+        catch (SqlException ex) when (ex.Number == 207)
+        {
+            // 2026-12-25-05-bank-rule-conditions.sql not run yet
+            return rules;
+        }
+    }
+
+    /// <summary>
+    /// Checks a rule's bank account and property conditions, and for a property rule sets its direction from the rental
+    /// amount and fills in a placeholder account (the rule posts through the rental entry, not to the account). Null when fine.
+    /// </summary>
+    private async Task<string?> PrepareConditionsAsync(int portfolioId, AllocationRuleInput input)
+    {
+        if (input.IsPractice && (input.BankAccountId is not null || !string.IsNullOrWhiteSpace(input.PropertyCode)))
+            return "Practice rules are shared across portfolios, so they can't name a bank account or property.";
+        await using var con = db.Create();
+        if (input.BankAccountId is { } bank
+            && await con.ExecuteScalarAsync<int?>("SELECT 1 FROM tblChartOfAccounts WHERE iAccountID = @bank AND (iUserID = @portfolioId OR iUserID = 0)",
+                new { bank, portfolioId }) is null)
+            return "Choose a bank account from this portfolio.";
+        if (string.IsNullOrWhiteSpace(input.PropertyCode))
+        {
+            input.PropertyCode = null;
+            input.RentalField = null;
+            return null;
+        }
+        input.PropertyCode = input.PropertyCode.Trim().ToUpperInvariant();
+        if (RentalRule.Field(input.RentalField) is not { } field)
+            return "Choose which rental amount the line goes to (e.g. rent received, interest on loans).";
+        input.RentalField = field.Column;
+        if (await con.ExecuteScalarAsync<int?>("SELECT 1 FROM tblRentalProperties WHERE iUserID = @portfolioId AND UPPER(LTRIM(RTRIM(strPayoutCode))) = @code",
+                new { portfolioId, code = input.PropertyCode }) is null)
+            return $"No rental property has the code {input.PropertyCode}. Set the property's code on the Rental properties page first.";
+        input.Direction = field.IsIncome ? RuleDirection.Deposit : RuleDirection.Withdrawal;
+        if (input.AccountId <= 0 && chart is not null)
+        {
+            var name = field.IsIncome ? "Rental Income" : "Rental Property Expenses";
+            var accounts = await chart.GetJournalAccountsAsync(portfolioId);
+            input.AccountId = accounts.FirstOrDefault(a => a.DisplayName.EndsWith(name, StringComparison.OrdinalIgnoreCase))?.AccountId ?? 0;
+        }
+        return null;
+    }
+
+    private async Task<string?> SaveConditionsAsync(int portfolioId, int ruleId, AllocationRuleInput input)
+    {
+        await using var con = db.Create();
+        try
+        {
+            await con.ExecuteAsync("""
+                UPDATE tblAllocationRule SET iBankAccountID = @BankAccountId, strPropertyCode = @PropertyCode, strRentalField = @RentalField
+                WHERE iRuleID = @ruleId AND iUserID = @portfolioId
+                """, new { portfolioId, ruleId, input.BankAccountId, input.PropertyCode, input.RentalField });
+            return null;
+        }
+        catch (SqlException ex) when (ex.Number == 207)
+        {
+            return input.BankAccountId is null && input.PropertyCode is null
+                ? null
+                : "The rule was saved, but run database migration 2026-12-25-05-bank-rule-conditions.sql to keep its bank account or property.";
+        }
     }
 
     public static IReadOnlyList<AllocationRule> Map(IEnumerable<IDictionary<string, object?>> rows) =>
@@ -511,6 +602,8 @@ public sealed class AllocationRuleService(
 
     public async Task<ProcResult> SaveAsync(int portfolioId, AllocationRuleInput input, int? actorUserId = null, string source = "Web")
     {
+        if (await PrepareConditionsAsync(portfolioId, input) is { } conditionError)
+            return ProcResult.Failed(conditionError);
         AllocationRule? previous = null;
         if (input.RuleId is { } id && undo is not null)
             previous = (await GetAsync(portfolioId)).FirstOrDefault(r => r.RuleId == id);
@@ -537,6 +630,8 @@ public sealed class AllocationRuleService(
         }
 
         var res = ProcResult.From(row.Result, "Success", row.RuleId);
+        if (res.Ok && res.Id is { } ruleId && await SaveConditionsAsync(portfolioId, ruleId, input) is { } conditionsError)
+            return ProcResult.Failed(conditionsError);
         if (res.Ok && res.Id is { } savedId && undo is not null)
         {
             var action = previous is null ? "RuleAdd" : "RuleEdit";
@@ -882,13 +977,23 @@ public sealed class AllocationRuleService(
     /// Allocates every unallocated line a rule matches, recording all allocations into one undoable batch.
     /// A line in a locked year, or one another session allocated first, is skipped.
     /// </summary>
-    public async Task<RulesApplied> ApplyAsync(int portfolioId, int? ownerLoginId = null, int? actorUserId = null, string source = "Web")
+    /// <remarks>
+    /// <paramref name="onlyBatches"/> limits it to lines from those import batches (a bank feed sync passes the batches it
+    /// just imported, so lines left uncoded on purpose stay uncoded). Lines read before the 2026-12-25-05 migration have no
+    /// batch, and then every line is considered as before.
+    /// A property rule records a rental entry and matches the line to it (as allocate_bank_transaction_to_property does);
+    /// undoing the batch deletes that entry again.
+    /// </remarks>
+    public async Task<RulesApplied> ApplyAsync(int portfolioId, int? ownerLoginId = null, int? actorUserId = null, string source = "Web",
+        IReadOnlyCollection<string>? onlyBatches = null)
     {
         var rules = await GetEffectiveAsync(portfolioId, ownerLoginId);
         if (rules.Count == 0)
             return new RulesApplied(0, 0, []);
 
         var lines = await imports.GetUnallocatedAsync(portfolioId);
+        if (onlyBatches is not null && lines.Any(l => l.BatchId is not null))
+            lines = lines.Where(l => l.BatchId is { } b && onlyBatches.Contains(b)).ToList();
         var matched = lines
             .Select(l => (Line: l, Rule: AllocationRule.FirstMatch(rules, l)))
             .Where(x => x.Rule is not null)
@@ -913,7 +1018,13 @@ public sealed class AllocationRuleService(
             AllocationResult result;
             try
             {
-                result = await imports.AllocateToAccountAsync(portfolioId, line.LineId, rule!.AccountId, rule.Description, rule.TaxCodeId);
+                if (rule!.IsRental)
+                {
+                    var (entry, why) = RentalRule.Entry(rule, line);
+                    result = entry is null ? new AllocationResult(why) : await imports.AddRentalAndMatchAsync(portfolioId, line.LineId, entry);
+                }
+                else
+                    result = await imports.AllocateToAccountAsync(portfolioId, line.LineId, rule.AccountId, rule.Description, rule.TaxCodeId);
             }
             catch (Exception ex) when (LockedPeriodService.IsLockError(ex))
             {
@@ -924,7 +1035,7 @@ public sealed class AllocationRuleService(
             {
                 allocated++;
                 if (batchId > 0 && result.JournalId is { } jid && undo is not null)
-                    await undo.AddAllocationItemAsync(batchId, portfolioId, line.LineId, jid, rule.Description ?? line.Description);
+                    await undo.AddAllocationItemAsync(batchId, portfolioId, line.LineId, jid, rule.Description ?? line.Description, result.PayoutId);
                 await TryRecordHitAsync(rule.IsPractice, rule.IsPractice ? (ownerLoginId ?? 0) : portfolioId, rule.RuleId);
             }
             else if (result.Error!.Contains("already been allocated", StringComparison.OrdinalIgnoreCase))

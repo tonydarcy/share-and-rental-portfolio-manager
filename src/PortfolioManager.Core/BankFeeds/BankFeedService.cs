@@ -270,6 +270,7 @@ public sealed class BankFeedService(IDbConnectionFactory db, RedbarkApiClient ap
         }
 
         var failures = new List<BankFeedFailure>();
+        var batches = new List<string>();
         foreach (var account in linked)
         {
             try
@@ -331,6 +332,7 @@ public sealed class BankFeedService(IDbConnectionFactory db, RedbarkApiClient ap
                 await imports.ImportAsync(portfolioId, account.AccountId!.Value, fresh.Select(t => t.ToBankTransaction()).ToList(),
                     async (c, tx, batchId) =>
                     {
+                        batches.Add(batchId);
                         foreach (var t in fresh)
                             await c.ExecuteAsync("""
                                 INSERT INTO tblBankFeedTransaction (iUserId, strExternalId, strExternalAccountId, dtmDate, strBatchID)
@@ -351,7 +353,8 @@ public sealed class BankFeedService(IDbConnectionFactory db, RedbarkApiClient ap
         {
             try
             {
-                allocated = (await rules.ApplyAsync(portfolioId)).Allocated;
+                // Only this sync's new lines: lines left uncoded on purpose stay uncoded
+                allocated = (await rules.ApplyAsync(portfolioId, source: "BankFeed", onlyBatches: batches)).Allocated;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
