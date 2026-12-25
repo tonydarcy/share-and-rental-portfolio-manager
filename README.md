@@ -103,8 +103,9 @@ Live site: https://app.shareportfoliomanager.com. You can use it there, or run y
   profit and loss and the tax return, and see each week or month against a budget.
 - Bills and sinking funds (Money menu): what each regular bill costs a week, month and year, when it's next due, how
   much should be set aside by now, and when it was last paid.
-- Cash calendar (Money menu): the next 60 days of cash from today's bank balances, pay, rent and bills, warning
-  before money runs short.
+- Cash calendar (Money menu): the next 60 days of cash from today's bank balances, pay, rent, bills and one-off
+  amounts, warning before money runs short.
+- Money overview, savings goals, net worth history and a financial independence (FIRE) calculator (Money menu).
 - Switch an old single-entry portfolio to double entry (Portfolio settings): posts the journal every trade, cash
   transaction, payout, DRP, return of capital, demerger, fund statement and loan entry would have posted, so the
   ledger reports include them. New portfolios are always double entry.

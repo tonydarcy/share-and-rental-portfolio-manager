@@ -1,0 +1,103 @@
+@page
+@model PortfolioManager.Web.Pages.Money.GoalsModel
+@using PortfolioManager.Core.Money
+@{
+    ViewData["Title"] = "Savings goals";
+    var editing = Model.Input.GoalId > 0;
+}
+
+<div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom gap-2">
+    <h1 class="h2 mb-0">Savings goals</h1>
+    <a asp-page="/Money/Index" class="btn btn-sm btn-outline-secondary">Money overview</a>
+</div>
+
+@if (Model.Portfolio is null)
+{
+    <div class="alert alert-info">You don't have access to any portfolios yet.</div>
+    return;
+}
+
+@if (Model.Goals.Count == 0)
+{
+    <p class="text-muted">Set a target, such as paying off a card, a cash buffer or a holiday, and how much you'll put towards it each week. The page shows when you'll get there.</p>
+}
+
+<div class="row g-3 mb-3">
+    @foreach (var g in Model.Goals)
+    {
+        <div class="col-md-6 col-xl-4">
+            <div class="card shadow-sm h-100">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-start">
+                        <h2 class="h6 mb-1">@g.Goal.Name</h2>
+                        @if (Model.CanEdit)
+                        {
+                            <a asp-route-edit="@g.Goal.GoalId" class="btn btn-sm btn-link p-0">Edit</a>
+                        }
+                    </div>
+                    <div class="fs-5">@g.Saved.ToString("C0") <span class="text-muted fs-6">of @g.Goal.Target.ToString("C0")</span></div>
+                    <div class="progress my-2" style="height: .6rem" role="progressbar" aria-label="@g.Goal.Name progress" aria-valuenow="@g.Percent" aria-valuemin="0" aria-valuemax="100">
+                        <div class="progress-bar @(g.Reached ? "bg-success" : "")" style="width: @g.Percent%"></div>
+                    </div>
+                    @if (g.Reached)
+                    {
+                        <p class="text-success mb-0">Reached. Well done!</p>
+                    }
+                    else
+                    {
+                        <ul class="list-unstyled small mb-0">
+                            <li>@g.Remaining.ToString("C0") to go@(g.Goal.AccountId is not null ? " (saved = the account's balance)" : "")</li>
+                            @if (g.FinishDate is { } f)
+                            {
+                                <li>At @g.Goal.Weekly.ToString("C0") a week: <strong>@f.ToString("MMM yyyy")</strong> (@g.WeeksToGo weeks)</li>
+                            }
+                            else
+                            {
+                                <li class="text-muted">Add a weekly amount to see when you'll get there.</li>
+                            }
+                            @if (g.Goal.TargetDate is { } t)
+                            {
+                                <li class="@(g.OnTrack == true ? "text-success" : "text-danger")">
+                                    Target @t.ToString("d MMM yyyy"):
+                                    @(g.NeededPerWeek is { } n ? $"needs {n:C0} a week" : "date has passed")
+                                    @(g.OnTrack == true ? " (on track)" : "")
+                                </li>
+                            }
+                        </ul>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@if (Model.CanEdit)
+{
+    <form method="post" asp-page-handler="Save" class="card shadow-sm card-body" style="max-width: 46rem">
+        <h2 class="h6">@(editing ? $"Change {Model.Input.Name}" : "Add a goal")</h2>
+        <input type="hidden" asp-for="Input.GoalId" />
+        <div class="row g-2">
+            <div class="col-md-6"><label class="form-label" asp-for="Input.Name">Goal</label><input asp-for="Input.Name" class="form-control" maxlength="100" required placeholder="e.g. Cash buffer" /></div>
+            <div class="col-md-3"><label class="form-label" asp-for="Input.Target">Target</label><input asp-for="Input.Target" type="number" min="1" step="0.01" class="form-control" required /></div>
+            <div class="col-md-3"><label class="form-label" asp-for="Input.Weekly">Per week</label><input asp-for="Input.Weekly" type="number" min="0" step="0.01" class="form-control" /></div>
+            <div class="col-md-6">
+                <label class="form-label" asp-for="Input.AccountId">Saved in an account? (optional)</label>
+                <select asp-for="Input.AccountId" class="form-select">
+                    <option value="">No, I'll enter the amount</option>
+                    @foreach (var a in Model.Accounts) { <option value="@a.AccountId">@a.Name</option> }
+                </select>
+            </div>
+            <div class="col-md-3"><label class="form-label" asp-for="Input.Saved">Saved so far</label><input asp-for="Input.Saved" type="number" min="0" step="0.01" class="form-control" /></div>
+            <div class="col-md-3"><label class="form-label" asp-for="Input.TargetDate">By (optional)</label><input asp-for="Input.TargetDate" type="date" class="form-control" /></div>
+        </div>
+        <p class="small text-muted mt-2 mb-2">With an account chosen, its balance is used as the amount saved, so it stays up to date.</p>
+        <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary">@(editing ? "Save" : "Add goal")</button>
+            @if (editing)
+            {
+                <a asp-route-edit="" class="btn btn-outline-secondary">Cancel</a>
+                <button type="submit" asp-page-handler="Delete" asp-route-id="@Model.Input.GoalId" formnovalidate class="btn btn-outline-danger ms-auto">Delete</button>
+            }
+        </div>
+    </form>
+}

@@ -8,7 +8,7 @@
 
 <div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom gap-2">
     <h1 class="h2 mb-0">Cash calendar</h1>
-    <a asp-page="/Money/Bills" class="btn btn-sm btn-outline-secondary">Bills and sinking funds</a>
+    <a asp-page="/Money/Index" class="btn btn-sm btn-outline-secondary">Money overview</a>
 </div>
 
 @if (Model.Portfolio is null || r is null)
@@ -17,7 +17,7 @@
     return;
 }
 
-<p class="text-muted">The next @CashCalendarRules.DefaultDays days: today's cash, plus money coming in and the bills on the
+<p class="text-muted">The next @CashCalendarRules.DefaultDays days: today's cash, plus pay, rent, one-offs and the bills on the
     <a asp-page="/Money/Bills">Bills</a> page (@Model.BillCount active). Sinking funds aren't included because they're saved up, not paid on a date.</p>
 
 <div class="row g-3 mb-3">
@@ -43,7 +43,7 @@
                     <tr class="table-light"><td>@r.From.ToString("ddd d MMM")</td><td>Cash today</td><td></td><td class="text-end fw-semibold">@r.Opening.ToString("C")</td></tr>
                     @if (r.Days.Count == 0)
                     {
-                        <tr><td colspan="4" class="text-center text-muted p-3">Nothing coming in or going out yet. Add your pay and rent here, and your bills on the Bills page.</td></tr>
+                        <tr><td colspan="4" class="text-center text-muted p-3">Nothing coming in or going out yet. Add your pay, rent and one-offs here, and your bills on the Bills page.</td></tr>
                     }
                     @foreach (var d in r.Days)
                     {
@@ -65,22 +65,25 @@
     </div>
     <div class="col-lg-5">
         <div class="card shadow-sm card-body mb-3">
-            <h2 class="h6">Money coming in</h2>
-            @if (Model.Income.Count == 0)
+            <h2 class="h6">Pay, rent and one-offs</h2>
+            @if (Model.Items.Count == 0)
             {
-                <p class="small text-muted">None yet. Add your net pay and any rent.</p>
+                <p class="small text-muted">None yet. Add your net pay and any rent, and one-off amounts such as a tax refund or a card to pay off.</p>
             }
             else
             {
                 <table class="table table-sm mb-2">
-                    @foreach (var i in Model.Income)
+                    @foreach (var i in Model.Items)
                     {
-                        <tr>
-                            <td>@i.Name</td><td class="text-end">@i.Amount.ToString("C")</td><td>@PersonalBillRules.Label(i.Frequency)</td>
+                        var past = i.Frequency == BillFrequency.Once && i.DueDate < Model.Today;
+                        <tr class="@(past ? "text-muted" : "")">
+                            <td>@i.Name</td>
+                            <td class="text-end @(i.IsIncome ? "text-success" : "")">@((i.IsIncome ? i.Amount : -i.Amount).ToString("C"))</td>
+                            <td>@(i.Frequency == BillFrequency.Once ? i.DueDate.ToString("d MMM yyyy") + (past ? " (past)" : "") : PersonalBillRules.Label(i.Frequency))</td>
                             <td class="text-end">
                                 @if (Model.CanEdit)
                                 {
-                                    <form method="post" asp-page-handler="DeleteIncome" asp-route-id="@i.BillId" class="d-inline">
+                                    <form method="post" asp-page-handler="DeleteItem" asp-route-id="@i.BillId" class="d-inline">
                                         <button type="submit" class="btn btn-sm btn-link text-danger p-0" aria-label="Delete @i.Name"><i class="bi bi-x-lg"></i></button>
                                     </form>
                                 }
@@ -91,8 +94,12 @@
             }
             @if (Model.CanEdit)
             {
-                <form method="post" asp-page-handler="Income" class="row g-2">
-                    <div class="col-12"><label class="visually-hidden" for="name">Name</label><input id="name" name="name" class="form-control form-control-sm" maxlength="100" required placeholder="e.g. Net pay" /></div>
+                <form method="post" asp-page-handler="Item" class="row g-2">
+                    <div class="col-4">
+                        <label class="visually-hidden" for="direction">In or out</label>
+                        <select id="direction" name="direction" class="form-select form-select-sm"><option value="in">Money in</option><option value="out">Money out</option></select>
+                    </div>
+                    <div class="col-8"><label class="visually-hidden" for="name">Name</label><input id="name" name="name" class="form-control form-control-sm" maxlength="100" required placeholder="e.g. Net pay, Tax refund" /></div>
                     <div class="col-4"><label class="visually-hidden" for="amount">Amount</label><input id="amount" name="amount" type="number" min="0.01" step="0.01" class="form-control form-control-sm" required placeholder="Amount" /></div>
                     <div class="col-4">
                         <label class="visually-hidden" for="frequency">How often</label>
@@ -100,8 +107,8 @@
                             @foreach (var f in Enum.GetValues<BillFrequency>()) { <option value="@f" selected="@(f == BillFrequency.Weekly)">@PersonalBillRules.Label(f)</option> }
                         </select>
                     </div>
-                    <div class="col-4"><label class="visually-hidden" for="dueDate">Next date</label><input id="dueDate" name="dueDate" type="date" class="form-control form-control-sm" required /></div>
-                    <div class="col-12"><button type="submit" class="btn btn-sm btn-primary">Add money coming in</button></div>
+                    <div class="col-4"><label class="visually-hidden" for="dueDate">Date</label><input id="dueDate" name="dueDate" type="date" class="form-control form-control-sm" required title="The next date (or the only date, for a one-off)" /></div>
+                    <div class="col-12"><button type="submit" class="btn btn-sm btn-primary">Add</button> <span class="small text-muted ms-1">Regular bills go on the <a asp-page="/Money/Bills">Bills</a> page.</span></div>
                 </form>
             }
         </div>
@@ -110,12 +117,30 @@
             @if (Model.CanEdit)
             {
                 <form method="post" asp-page-handler="Accounts">
-                    @foreach (var a in Model.AccountChoices)
+                    @foreach (var a in Model.LikelyAccounts)
                     {
                         <div class="form-check">
                             <input class="form-check-input" type="checkbox" name="accountIds" value="@a.AccountId" id="acc@(a.AccountId)" checked="@Model.Chosen.Contains(a.AccountId)" />
-                            <label class="form-check-label" for="acc@(a.AccountId)">@a.DisplayName</label>
+                            <label class="form-check-label" for="acc@(a.AccountId)">@a.Name</label>
                         </div>
+                    }
+                    @if (Model.LikelyAccounts.Count == 0)
+                    {
+                        <p class="small text-muted mb-1">No bank accounts found in the chart of accounts (numbers 1000 to 1199). Pick from all accounts below.</p>
+                    }
+                    @if (Model.OtherAccounts.Count > 0)
+                    {
+                        var open = Model.OtherAccounts.Any(a => Model.Chosen.Contains(a.AccountId)) || Model.LikelyAccounts.Count == 0;
+                        <details class="mt-1" open="@open">
+                            <summary class="small">Show all accounts</summary>
+                            @foreach (var a in Model.OtherAccounts)
+                            {
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="accountIds" value="@a.AccountId" id="acc@(a.AccountId)" checked="@Model.Chosen.Contains(a.AccountId)" />
+                                    <label class="form-check-label" for="acc@(a.AccountId)">@a.Display</label>
+                                </div>
+                            }
+                        </details>
                     }
                     <p class="small text-muted mt-2">Tick your everyday, bills, offset and savings accounts. Leave out company accounts. A credit card counts against you.</p>
                     <button type="submit" class="btn btn-sm btn-outline-primary">Save accounts</button>

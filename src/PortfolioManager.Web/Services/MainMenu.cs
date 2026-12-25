@@ -197,10 +197,16 @@ public static class MainMenu
             ]) { Area = MenuArea.Property },
             new("money", "Money", "bi-wallet2",
             [
-                new("Spending", [
+                new("Day to day", [
+                    new("Money overview", "/Money/Index") { Keywords = "personal finance budget" },
                     new("Spending and budget", "/Money/Spending") { Keywords = "budget personal categories groceries" },
                     new("Bills and sinking funds", "/Money/Bills") { Keywords = "bills subscriptions sinking funds due" },
-                    new("Cash calendar", "/Money/CashCalendar") { Keywords = "cash flow forecast pay rent" },
+                    new("Cash calendar", "/Money/CashCalendar") { Keywords = "cash flow forecast pay rent one-off" },
+                ]),
+                new("Planning", [
+                    new("Savings goals", "/Money/Goals") { Keywords = "save target buffer" },
+                    new("Net worth", "/Money/NetWorth") { Keywords = "assets liabilities snapshot" },
+                    new("Financial independence (FIRE)", "/Money/Fire") { Keywords = "fire retire early" },
                 ]),
             ]) { Area = MenuArea.Money },
             new("reports", "Reports", "bi-bar-chart",
