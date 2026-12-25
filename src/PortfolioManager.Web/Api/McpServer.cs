@@ -26,7 +26,7 @@ public sealed class McpServer(AgentTools tools, AgentToolRunner runner, SiteBran
         + "To set up Redbark bank feeds: get_bank_feed, connect_bank_feed, link_bank_feed_account, then sync_bank_feed (since goes back to a past date). "
         + "Personal money (the Money menu): get_spending_report, set_up_personal_spending and save_spending_budget for spending categories; "
         + "list_personal_bills and save_personal_bill (several at once) for personal bills, sinking funds and pay (list_bills and save_bill are supplier bills); "
-        + "get_cash_calendar; list_savings_goals and save_savings_goal; list_net_worth_snapshots and save_net_worth_snapshot (past dates are fine).";
+        + "get_cash_calendar; list_savings_goals and save_savings_goal; suggest_net_worth_snapshot, list_net_worth_snapshots and save_net_worth_snapshot (past dates are fine).";
 
     public async Task<IResult> HandleAsync(HttpContext http)
     {

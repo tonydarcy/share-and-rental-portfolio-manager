@@ -3,7 +3,8 @@
 @using PortfolioManager.Core.Money
 @{
     ViewData["Title"] = "Cash calendar";
-    var r = Model.Report;
+    var r = Model.Shown;
+    var cashChoices = Model.LikelyAccounts.Concat(Model.OtherAccounts.Where(a => Model.Chosen.Contains(a.AccountId))).ToList();
 }
 
 <div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom gap-2">
@@ -17,8 +18,24 @@
     return;
 }
 
-<p class="text-muted">The next @CashCalendarRules.DefaultDays days: today's cash, plus pay, rent, one-offs and the bills on the
-    <a asp-page="/Money/Bills">Bills</a> page (@Model.BillCount active). Sinking funds aren't included because they're saved up, not paid on a date.</p>
+<form method="get" class="d-flex flex-wrap align-items-center gap-2 mb-2">
+    <label class="visually-hidden" for="days">How far ahead</label>
+    <select id="days" name="days" class="form-select form-select-sm w-auto" onchange="this.form.submit()">
+        @foreach (var d in CashCalendarRules.DayChoices) { <option value="@d" selected="@(d == Model.Days)">Next @(d == 183 ? "6 months" : $"{d} days")</option> }
+    </select>
+    @if (Model.ByAccount.Count > 1)
+    {
+        <label class="visually-hidden" for="account">Account</label>
+        <select id="account" name="account" class="form-select form-select-sm w-auto" onchange="this.form.submit()">
+            <option value="">All accounts together</option>
+            @foreach (var a in Model.ByAccount) { var v = a.AccountId == 0 ? -1 : a.AccountId; <option value="@v" selected="@(Model.Account == v)">@Model.AccountName(a.AccountId)</option> }
+        </select>
+    }
+    <noscript><button type="submit" class="btn btn-sm btn-outline-secondary">Show</button></noscript>
+</form>
+<p class="text-muted">Today's cash, plus pay, rent, one-offs and the bills on the
+    <a asp-page="/Money/Bills">Bills</a> page (@Model.BillCount active). Sinking funds aren't included because they're saved up, not paid on a date.
+    @(Model.Account is null ? "Transfers between your ticked accounts cancel out here; pick an account to see it on its own." : $"Showing {Model.AccountName(Model.Account == -1 ? 0 : Model.Account)} only, with transfers in and out.")</p>
 
 <div class="row g-3 mb-3">
     <div class="col-6 col-md"><div class="card shadow-sm card-body"><div class="text-muted small">Cash today</div><div class="fs-5">@r.Opening.ToString("C")</div></div></div>
@@ -32,6 +49,31 @@
 @if (r.FirstShort is { } shortDay)
 {
     <div class="alert alert-danger">Cash runs short on @shortDay.ToString("dddd d MMMM"). Move money in before then, or move a bill.</div>
+}
+
+@{
+    var linked = Model.ByAccount.Where(a => a.AccountId != 0 || a.Report.Days.Count > 0).ToList();
+}
+@if (Model.Account is null && Model.ByAccount.Count > 1)
+{
+    <div class="card shadow-sm mb-3">
+        <table class="table table-sm mb-0 align-middle">
+            <thead class="table-light"><tr><th>Account</th><th class="text-end">Today</th><th class="text-end">Lowest</th><th class="text-end">On @r.To.ToString("d MMM")</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var (id, a) in linked)
+                {
+                    var v = id == 0 ? -1 : id;
+                    <tr>
+                        <td><a asp-route-days="@Model.Days" asp-route-account="@v">@Model.AccountName(id)</a></td>
+                        <td class="text-end">@a.Opening.ToString("C")</td>
+                        <td class="text-end @(a.Lowest?.Balance < 0 ? "text-danger fw-semibold" : "")">@(a.Lowest is { } lo ? $"{lo.Balance:C} on {lo.Date:d MMM}" : "-")</td>
+                        <td class="text-end">@a.Closing.ToString("C")</td>
+                        <td class="small text-danger">@(a.FirstShort is { } fs && id != 0 ? $"Short on {fs:d MMM}" : "")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
 }
 
 <div class="row g-3">
@@ -78,8 +120,11 @@
                         var past = i.Frequency == BillFrequency.Once && i.DueDate < Model.Today;
                         <tr class="@(past ? "text-muted" : "")">
                             <td>@i.Name</td>
-                            <td class="text-end @(i.IsIncome ? "text-success" : "")">@((i.IsIncome ? i.Amount : -i.Amount).ToString("C"))</td>
-                            <td>@(i.Frequency == BillFrequency.Once ? i.DueDate.ToString("d MMM yyyy") + (past ? " (past)" : "") : PersonalBillRules.Label(i.Frequency))</td>
+                            <td class="text-end @(i.IsIncome ? "text-success" : "")">@((i.IsIncome || i.IsTransfer ? i.Amount : -i.Amount).ToString("C"))</td>
+                            <td>@(i.Frequency == BillFrequency.Once ? i.DueDate.ToString("d MMM yyyy") + (past ? " (past)" : "") : i.FrequencyLabel)
+                                @if (i.IsTransfer) { <div class="small text-muted">@Model.AccountName(i.CashAccountId) to @Model.AccountName(i.ToAccountId)</div> }
+                                else if (i.CashAccountId is not null) { <div class="small text-muted">@Model.AccountName(i.CashAccountId)</div> }
+                            </td>
                             <td class="text-end">
                                 @if (Model.CanEdit)
                                 {
@@ -97,7 +142,7 @@
                 <form method="post" asp-page-handler="Item" class="row g-2">
                     <div class="col-4">
                         <label class="visually-hidden" for="direction">In or out</label>
-                        <select id="direction" name="direction" class="form-select form-select-sm"><option value="in">Money in</option><option value="out">Money out</option></select>
+                        <select id="direction" name="direction" class="form-select form-select-sm"><option value="in">Money in</option><option value="out">Money out</option><option value="transfer">Transfer</option></select>
                     </div>
                     <div class="col-8"><label class="visually-hidden" for="name">Name</label><input id="name" name="name" class="form-control form-control-sm" maxlength="100" required placeholder="e.g. Net pay, Tax refund" /></div>
                     <div class="col-4"><label class="visually-hidden" for="amount">Amount</label><input id="amount" name="amount" type="number" min="0.01" step="0.01" class="form-control form-control-sm" required placeholder="Amount" /></div>
@@ -108,8 +153,35 @@
                         </select>
                     </div>
                     <div class="col-4"><label class="visually-hidden" for="dueDate">Date</label><input id="dueDate" name="dueDate" type="date" class="form-control form-control-sm" required title="The next date (or the only date, for a one-off)" /></div>
+                    <div class="col-4" id="item-months" hidden><label class="visually-hidden" for="everyMonths">Months apart</label><input id="everyMonths" name="everyMonths" type="number" min="1" max="@PersonalBillRules.MaxEveryMonths" class="form-control form-control-sm" placeholder="Months apart" /></div>
+                    <div class="col-6">
+                        <label class="small text-muted" for="cashAccountId" id="from-label">Account (optional)</label>
+                        <select id="cashAccountId" name="cashAccountId" class="form-select form-select-sm">
+                            <option value="">Any account</option>
+                            @foreach (var a in cashChoices) { <option value="@a.AccountId">@a.Name</option> }
+                        </select>
+                    </div>
+                    <div class="col-6" id="to-box" hidden>
+                        <label class="small text-muted" for="toAccountId">To account</label>
+                        <select id="toAccountId" name="toAccountId" class="form-select form-select-sm">
+                            <option value="">Choose</option>
+                            @foreach (var a in cashChoices) { <option value="@a.AccountId">@a.Name</option> }
+                        </select>
+                    </div>
                     <div class="col-12"><button type="submit" class="btn btn-sm btn-primary">Add</button> <span class="small text-muted ms-1">Regular bills go on the <a asp-page="/Money/Bills">Bills</a> page.</span></div>
                 </form>
+                <script>
+                    (() => {
+                        const dir = document.getElementById('direction'), freq = document.getElementById('frequency');
+                        const show = () => {
+                            const t = dir.value === 'transfer';
+                            document.getElementById('to-box').hidden = !t;
+                            document.getElementById('from-label').textContent = t ? 'From account' : 'Account (optional)';
+                            document.getElementById('item-months').hidden = freq.value !== 'EveryNMonths';
+                        };
+                        dir.addEventListener('change', show); freq.addEventListener('change', show); show();
+                    })();
+                </script>
             }
         </div>
         <div class="card shadow-sm card-body">

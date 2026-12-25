@@ -34,8 +34,8 @@ public class FireModel(CurrentPortfolio current, DashboardService dashboard, Per
             Invested ??= Math.Round((await dashboard.GetValueAsync(PortfolioId)).TotalPortfolioValue, 0);
             var all = await bills.GetBillsAsync(PortfolioId);
             var active = all.Where(b => b.IsActive && !b.IsSinkingFund).ToList();
-            var billsYear = active.Where(b => !b.IsIncome).Sum(b => PersonalBillRules.PerYear(b.Amount, b.Frequency));
-            var incomeYear = active.Where(b => b.IsIncome).Sum(b => PersonalBillRules.PerYear(b.Amount, b.Frequency));
+            var billsYear = active.Where(b => !b.IsIncome).Sum(b => b.PerYear);
+            var incomeYear = active.Where(b => b.IsIncome).Sum(b => b.PerYear);
             // Last 12 months of personal spending; bills are added only if spending isn't being tracked yet
             var year = new SpendingPeriod(SpendingView.Month, Today.AddYears(-1).AddDays(1), Today);
             var spent = (await spending.GetAsync(PortfolioId, year)).Spent;

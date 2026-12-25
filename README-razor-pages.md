@@ -349,6 +349,11 @@ over a SQL Server database whose stored procedures post the double-entry journal
   items in `tblPersonalBills`) and taking off active bills (sinking funds left out) on their due dates, with a running
   balance, the lowest point and a warning on the first day cash runs short. Pure logic: `Core/Money/CashCalendar.cs`.
   One-off amounts in or out (frequency `Once`) can be added there too.
+  Migration 2026-12-25-06: it looks 30 days to six months ahead; items can name the bank account they're paid from or
+  into, and transfers between accounts (e.g. a weekly move to the bills account) can be added; each ticked account can
+  be shown on its own, with a table of each account's low point, because together they can look fine while one runs
+  short. Bills can be "every so many months" (24 for every two years). New net worth snapshots also start with each
+  active rental property's value (owner's share) and loan, mortgage and card liability balances from the ledger.
 - **Money overview, savings goals, net worth and FIRE** (migration 2026-12-25-04-money-goals-net-worth.sql):
   Money > Money overview shows this month's spending, unpaid bills due in two weeks, the cash calendar's low point,
   goals and net worth, with a getting-started list. *Savings goals*: target, weekly amount, optional date and optional
@@ -780,6 +785,7 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
   `uspDeleteNetWorthSnapshot`), and has `uspGetMenuUsage` also count goals and snapshots for `HasMoney`. Run after `-03`.
 - `2026-12-25-05-bank-rule-conditions.sql`: bank rules can be limited to one bank account and can record a rental entry for a
   property; the Unallocated list shows each line's bank account, and a bank feed sync applies rules to its new lines only. Run after `-04`.
+- `2026-12-25-06-money-accounts-and-gaps.sql`: bills every so many months (e.g. every 2 years), and the cash calendar by account with transfers between accounts.
 - `2026-12-25-10-price-update-runs.sql`: adds `tblPriceUpdateRuns`, where the daily price updater saves each run. The
   site admin sees the last runs on Import > Prices and a dashboard warning when it stops, and gets an email when email is
   set up. Until it is run, the updater logs a warning and carries on.
@@ -852,9 +858,9 @@ These tools have no REST path of their own; call them with `POST /api/v1/tools/{
 | `list_manual_prices`; `set_manual_price`, `delete_manual_price` | the last two |
 | Money: `get_spending_report`; `set_up_personal_spending`, `add_spending_category`, `save_spending_budget` | the last three |
 | Money: `list_personal_bills`; `save_personal_bill` (up to 100 at once, each saved on its own), `delete_personal_bill` | the last two |
-| Money: `get_cash_calendar` (`days` up to 366); `save_cash_calendar_accounts` | the last one |
+| Money: `get_cash_calendar` (`days` up to 366, `accountId` for one account); `save_cash_calendar_accounts` | the last one |
 | Money: `list_savings_goals`; `save_savings_goal`, `delete_savings_goal` | the last two |
-| Money: `list_net_worth_snapshots`, `get_net_worth_snapshot`; `save_net_worth_snapshot` (any date; same date replaces), `delete_net_worth_snapshot` | the last two |
+| Money: `suggest_net_worth_snapshot`, `list_net_worth_snapshots`, `get_net_worth_snapshot`; `save_net_worth_snapshot` (any date; same date replaces), `delete_net_worth_snapshot` | the last two |
 
 `GET /api/v1/tools` lists every tool with its JSON Schema, and `POST /api/v1/tools/{name}` runs any tool with its
 arguments as the JSON body. Bodies use the same field names as the forms (for a trade: `date`, `type`, `market`,

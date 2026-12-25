@@ -66,17 +66,21 @@ public sealed partial class AgentTools
             $"Adds or changes up to {MaxBillsPerCall} personal bills, sinking funds, income items or one-offs in one call. Leave out billId "
             + "to add one; with billId only the fields given change. Each item is saved on its own, so one refused item doesn't stop the "
             + "rest: check each result. A sinking fund is money put aside for a bill (shown on Bills, left out of the cash calendar); "
-            + "income is money coming in such as net pay. dueDate is any due date: the next ones are stepped from it.",
+            + "income is money coming in such as net pay; a transfer (cashAccountId and toAccountId) moves money between two accounts, "
+            + "such as a weekly move to the bills account. dueDate is any due date: the next ones are stepped from it.",
             true, new ToolSchema().Portfolio()
                 .Array("bills", $"The items (1 to {MaxBillsPerCall})", new ToolSchema()
                     .Int("billId", "The item to change, from list_personal_bills (leave out to add one)")
                     .String("name", "e.g. Car insurance (required for a new one)")
                     .Number("amount", "The amount each time, more than zero (required for a new one)")
-                    .String("frequency", "How often (required for a new one; Once for a one-off)", choices: BillFrequencies)
+                    .String("frequency", "How often (required for a new one; Once for a one-off; EveryNMonths with everyMonths, e.g. 24 for every 2 years)", choices: BillFrequencies)
+                    .Int("everyMonths", $"Months between due dates, for EveryNMonths (1 to {PersonalBillRules.MaxEveryMonths})")
                     .Date("dueDate", "A due date (required for a new one)")
                     .Int("accountId", "Ledger account it's paid to, so the last payment is found (0 for none)")
                     .Bool("sinkingFund", "Money put aside for it rather than a bill paid on the date (default false)")
                     .Bool("income", "Money coming in, such as pay (default false)")
+                    .Int("cashAccountId", "The bank account it's paid from or into, for the cash calendar by account (0 for none)")
+                    .Int("toAccountId", "For a transfer between accounts: the account it goes to (cashAccountId is the one it comes from; 0 makes it not a transfer)")
                     .Bool("active", "Switched on (default true)"), required: true).Build(),
             SavePersonalBills),
 
@@ -90,9 +94,12 @@ public sealed partial class AgentTools
         new("get_cash_calendar", "Cash calendar",
             "Money > Cash calendar: today's balance of the chosen cash accounts (save_cash_calendar_accounts), then each day with pay, "
             + "bills or one-offs and the balance left, the lowest point and the first day it goes below zero. Sinking funds and switched-off "
-            + "items are left out. The accounts are added together.",
+            + "items are left out. Together, transfers between the chosen accounts cancel out; accounts gives each account's own "
+            + "opening, lowest point and first short day, since together they can look fine while one runs short.",
             false, new ToolSchema().Portfolio()
-                .Int("days", $"How many days ahead, from today (default {CashCalendarRules.DefaultDays}, at most {MaxCalendarDays})").Build(),
+                .Int("days", $"How many days ahead, from today (default {CashCalendarRules.DefaultDays}, at most {MaxCalendarDays})")
+                .Int("accountId", "Show one account on its own, with transfers in and out (-1 for items not linked to an account). "
+                    + "Left out: all accounts together, plus a summary of each account").Build(),
             CashCalendarReport),
 
         new("save_cash_calendar_accounts", "Choose the cash calendar's accounts",
@@ -129,6 +136,13 @@ public sealed partial class AgentTools
             DeleteSavingsGoal),
 
         // Net worth
+        new("suggest_net_worth_snapshot", "Starting lines for a net worth snapshot",
+            "The lines the Net worth page starts a new snapshot from: the last snapshot's lines, with the share portfolio's market "
+            + "value, the cash calendar's accounts, rental property values (the owner's share) and loans and cards in the ledger "
+            + "filled in fresh. Saves nothing: check the lines, then save_net_worth_snapshot.",
+            false, new ToolSchema().Portfolio().Build(),
+            SuggestNetWorthSnapshot),
+
         new("list_net_worth_snapshots", "List net worth snapshots",
             "Money > Net worth: each dated snapshot with what's owned, what's owed and net worth, oldest first.",
             false, new ToolSchema().Portfolio().Build(),
@@ -265,7 +279,7 @@ public sealed partial class AgentTools
     // ---- Personal bills
 
     private static string BillKind(PersonalBill b) =>
-        b.IsIncome ? "Income" : b.Frequency == BillFrequency.Once ? "One-off" : b.IsSinkingFund ? "Sinking fund" : "Bill";
+        b.IsTransfer ? "Transfer" : b.IsIncome ? "Income" : b.Frequency == BillFrequency.Once ? "One-off" : b.IsSinkingFund ? "Sinking fund" : "Bill";
 
     private static async Task<object?> ListPersonalBills(AgentCall c)
     {
@@ -282,13 +296,17 @@ public sealed partial class AgentTools
                 Kind = BillKind(b),
                 b.Amount,
                 b.Frequency,
+                b.EveryMonths,
+                Every = b.FrequencyLabel,
                 b.DueDate,
+                b.CashAccountId,
+                b.ToAccountId,
                 b.AccountId,
                 b.IsActive,
                 NextDue = s?.NextDue,
                 DaysUntilDue = s?.DaysUntilDue,
                 SetAsideNow = b.IsIncome ? null : s?.SetAsideNow,
-                PerMonth = Math.Round(PersonalBillRules.PerYear(b.Amount, b.Frequency) / 12m, 2, MidpointRounding.AwayFromZero),
+                PerMonth = Math.Round(b.PerYear / 12m, 2, MidpointRounding.AwayFromZero),
                 LastPaid = s?.LastPaid,
                 PaidThisCycle = s?.PaidThisCycle,
             };
@@ -306,6 +324,9 @@ public sealed partial class AgentTools
         public int? AccountId { get; init; }
         public bool? SinkingFund { get; init; }
         public bool? Income { get; init; }
+        public int? EveryMonths { get; init; }
+        public int? CashAccountId { get; init; }
+        public int? ToAccountId { get; init; }
         public bool? Active { get; init; }
     }
 
@@ -321,7 +342,7 @@ public sealed partial class AgentTools
             var text = f.Replace("-", "").Replace(" ", "");
             if (text.Equals("OnceOnly", StringComparison.OrdinalIgnoreCase))
                 text = nameof(BillFrequency.Once);
-            if (!Enum.TryParse<BillFrequency>(text, true, out var parsed) || !Enum.IsDefined(parsed))
+            if (text.All(char.IsDigit) || !Enum.TryParse<BillFrequency>(text, true, out var parsed) || !Enum.IsDefined(parsed))
                 return (null, $"frequency must be one of {string.Join(", ", BillFrequencies)}.");
             frequency = parsed;
         }
@@ -348,7 +369,12 @@ public sealed partial class AgentTools
         if (sinking && frequency == BillFrequency.Once)
             return (null, "A sinking fund needs a regular frequency, not Once.");
         var account = a.AccountId is { } id ? id > 0 ? id : null : stored?.AccountId;
-        return (new PersonalBill(stored?.BillId ?? 0, name, amount.Value, frequency.Value, due.Value, account, sinking, a.Active ?? stored?.IsActive ?? true, income), null);
+        var cash = a.CashAccountId is { } ca ? ca > 0 ? ca : null : stored?.CashAccountId;
+        var to = a.ToAccountId is { } ta ? ta > 0 ? ta : null : stored?.ToAccountId;
+        var months = frequency == BillFrequency.EveryNMonths ? a.EveryMonths ?? stored?.EveryMonths : null;
+        var bill = new PersonalBill(stored?.BillId ?? 0, name, amount.Value, frequency.Value, due.Value, account, sinking, a.Active ?? stored?.IsActive ?? true, income,
+            months, cash, to);
+        return PersonalBillRules.Check(bill) is { } problem ? (null, problem) : (bill, null);
     }
 
     private sealed record BillResult(int Index, int? BillId, bool Saved, string? Error);
@@ -400,9 +426,17 @@ public sealed partial class AgentTools
             throw new AgentToolException(400, $"days must be from 1 to {MaxCalendarDays}.");
         var calendar = c.Service<CashCalendarService>();
         var accountIds = await calendar.GetAccountIdsAsync(c.PortfolioId);
+        var byAccount = await calendar.BuildByAccountAsync(c.PortfolioId, MoneyToday, days);
         var report = await calendar.BuildAsync(c.PortfolioId, MoneyToday, days);
+        if (c.Int("accountId") is { } shown and not 0)
+        {
+            var key = shown == -1 ? 0 : shown;
+            report = byAccount.FirstOrDefault(a => a.AccountId == key).Report
+                ?? throw new AgentToolException(400, shown == -1 ? "No items are left without an account." : "That account isn't one of the cash calendar's accounts.");
+        }
         return new
         {
+            AccountId = c.Int("accountId") is { } a and not 0 ? a : (int?)null,
             report.From,
             report.To,
             AccountIds = accountIds,
@@ -413,7 +447,15 @@ public sealed partial class AgentTools
             report.Closing,
             Lowest = report.Lowest is { } low ? new { low.Date, low.Balance } : null,
             report.FirstShort,
-            Days = report.Days.Select(d => new { d.Date, d.Balance, Items = d.Events.Select(e => new { e.Name, e.Amount }) }),
+            Days = report.Days.Select(d => new { d.Date, d.Balance, Items = d.Events.Select(e => new { e.Name, e.Amount, e.AccountId, e.IsTransfer }) }),
+            Accounts = byAccount.Select(a => new
+            {
+                AccountId = a.AccountId == 0 ? -1 : a.AccountId,
+                a.Report.Opening,
+                a.Report.Closing,
+                Lowest = a.Report.Lowest is { } lo ? new { lo.Date, lo.Balance } : null,
+                a.Report.FirstShort,
+            }),
         };
     }
 
@@ -479,6 +521,9 @@ public sealed partial class AgentTools
     }
 
     // ---- Net worth
+
+    private static async Task<object?> SuggestNetWorthSnapshot(AgentCall c) =>
+        (await c.Service<NetWorthStarter>().SuggestAsync(c.PortfolioId, MoneyToday)).Select(l => new { l.Name, l.Kind, l.Amount }).ToList();
 
     private static async Task<object?> ListNetWorthSnapshots(AgentCall c) =>
         (await c.Service<NetWorthService>().GetSnapshotsAsync(c.PortfolioId))

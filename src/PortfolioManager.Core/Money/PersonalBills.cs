@@ -5,11 +5,23 @@ using PortfolioManager.Core.Data;
 namespace PortfolioManager.Core.Money;
 
 /// <summary>How often a bill comes. Stored by name in tblPersonalBills.strFrequency. Once is a one-off cash calendar item.</summary>
-public enum BillFrequency { Weekly, Fortnightly, Monthly, Quarterly, HalfYearly, Yearly, Once }
+public enum BillFrequency { Weekly, Fortnightly, Monthly, Quarterly, HalfYearly, Yearly, Once, EveryNMonths }
 
-/// <summary>One regular bill or sinking fund, or (IsIncome) money coming in such as net pay or rent (tblPersonalBills).</summary>
+/// <summary>
+/// One regular bill or sinking fund, or (IsIncome) money coming in such as net pay or rent (tblPersonalBills).
+/// EveryMonths is the gap for BillFrequency.EveryNMonths (24 for every two years). CashAccountId is the bank account it's
+/// paid from or into, for the cash calendar by account; with ToAccountId too it's a transfer between the two.
+/// </summary>
 public sealed record PersonalBill(int BillId, string Name, decimal Amount, BillFrequency Frequency, DateOnly DueDate,
-    int? AccountId, bool IsSinkingFund, bool IsActive, bool IsIncome = false);
+    int? AccountId, bool IsSinkingFund, bool IsActive, bool IsIncome = false,
+    int? EveryMonths = null, int? CashAccountId = null, int? ToAccountId = null)
+{
+    /// <summary>The months between due dates for EveryNMonths (1 for anything else, where it isn't used).</summary>
+    public int Months => Frequency == BillFrequency.EveryNMonths ? Math.Max(1, EveryMonths ?? 1) : 1;
+    public bool IsTransfer => ToAccountId is not null;
+    public decimal PerYear => PersonalBillRules.PerYear(Amount, Frequency, Months);
+    public string FrequencyLabel => PersonalBillRules.Label(Frequency, Months);
+}
 
 /// <summary>When a bill was last paid, found in the ledger on its account.</summary>
 public sealed record BillPayment(DateOnly Date, decimal Amount);
@@ -17,7 +29,7 @@ public sealed record BillPayment(DateOnly Date, decimal Amount);
 /// <summary>A bill's figures as at a day.</summary>
 public sealed record BillStatus(PersonalBill Bill, DateOnly NextDue, DateOnly PreviousDue, int DaysUntilDue, decimal SetAsideNow, BillPayment? LastPaid)
 {
-    public decimal PerYear => PersonalBillRules.PerYear(Bill.Amount, Bill.Frequency);
+    public decimal PerYear => Bill.PerYear;
     public decimal PerWeek => Math.Round(PerYear / 52m, 2, MidpointRounding.AwayFromZero);
     public decimal PerMonth => Math.Round(PerYear / 12m, 2, MidpointRounding.AwayFromZero);
 
@@ -32,13 +44,24 @@ public static class PersonalBillRules
     {
         BillFrequency.HalfYearly => "Half-yearly",
         BillFrequency.Once => "Once only",
+        BillFrequency.EveryNMonths => "Every so many months",
         _ => f.ToString(),
     };
+
+    /// <summary>The label with the gap filled in: "Every 2 years", "Every 18 months".</summary>
+    public static string Label(BillFrequency f, int months) => f != BillFrequency.EveryNMonths ? Label(f)
+        : months % 12 == 0 ? (months == 12 ? "Every year" : $"Every {months / 12} years")
+        : $"Every {months} months";
+
+    /// <summary>The longest gap EveryNMonths allows (10 years).</summary>
+    public const int MaxEveryMonths = 120;
 
     /// <summary>The frequencies a regular bill can have (everything but Once).</summary>
     public static readonly IReadOnlyList<BillFrequency> Regular = [.. Enum.GetValues<BillFrequency>().Where(f => f != BillFrequency.Once)];
 
-    public static decimal PerYear(decimal amount, BillFrequency f) => amount * f switch
+    public static decimal PerYear(decimal amount, BillFrequency f, int months = 1) => f == BillFrequency.EveryNMonths
+        ? Math.Round(amount * 12m / Math.Max(1, months), 2, MidpointRounding.AwayFromZero)
+        : amount * f switch
     {
         BillFrequency.Once => 0m,
         BillFrequency.Weekly => 52m,
@@ -50,8 +73,9 @@ public static class PersonalBillRules
     };
 
     /// <summary>The due date <paramref name="steps"/> periods after (or before, when negative) the given one.</summary>
-    public static DateOnly Step(DateOnly date, BillFrequency f, int steps) => f switch
+    public static DateOnly Step(DateOnly date, BillFrequency f, int steps, int months = 1) => f switch
     {
+        BillFrequency.EveryNMonths => date.AddMonths(Math.Max(1, months) * steps),
         BillFrequency.Weekly => date.AddDays(7 * steps),
         BillFrequency.Fortnightly => date.AddDays(14 * steps),
         BillFrequency.Monthly => date.AddMonths(steps),
@@ -62,19 +86,19 @@ public static class PersonalBillRules
     };
 
     /// <summary>The first due date on or after today, stepping from the saved one (forwards or back).</summary>
-    public static DateOnly NextDue(DateOnly dueDate, BillFrequency f, DateOnly today)
+    public static DateOnly NextDue(DateOnly dueDate, BillFrequency f, DateOnly today, int months = 1)
     {
         if (f == BillFrequency.Once)
             return dueDate;
         // Step from the saved date each time (not from the last result) so a 31st stays the 31st where the month has one
         var n = 0;
         if (dueDate < today)
-            while (Step(dueDate, f, n) < today)
+            while (Step(dueDate, f, n, months) < today)
                 n++;
         else
-            while (Step(dueDate, f, n - 1) >= today)
+            while (Step(dueDate, f, n - 1, months) >= today)
                 n--;
-        return Step(dueDate, f, n);
+        return Step(dueDate, f, n, months);
     }
 
     /// <summary>
@@ -94,13 +118,31 @@ public static class PersonalBillRules
     {
         if (bill.Frequency == BillFrequency.Once)
             return new BillStatus(bill, bill.DueDate, bill.DueDate, bill.DueDate.DayNumber - today.DayNumber, bill.Amount, lastPaid);
-        var next = NextDue(bill.DueDate, bill.Frequency, today);
+        var m = bill.Months;
+        var next = NextDue(bill.DueDate, bill.Frequency, today, m);
         // Find the step back from the saved date too, so month ends stay put
         var n = 0;
-        while (Step(bill.DueDate, bill.Frequency, n) < next) n++;
-        while (Step(bill.DueDate, bill.Frequency, n) > next) n--;
-        var previous = Step(bill.DueDate, bill.Frequency, n - 1);
+        while (Step(bill.DueDate, bill.Frequency, n, m) < next) n++;
+        while (Step(bill.DueDate, bill.Frequency, n, m) > next) n--;
+        var previous = Step(bill.DueDate, bill.Frequency, n - 1, m);
         return new BillStatus(bill, next, previous, next.DayNumber - today.DayNumber, SetAsideNow(bill.Amount, previous, next, today), lastPaid);
+    }
+
+    /// <summary>What's wrong with the gap or the accounts, or null when they're fine.</summary>
+    public static string? Check(PersonalBill bill)
+    {
+        if (bill.Frequency == BillFrequency.EveryNMonths && bill.EveryMonths is not (>= 1 and <= MaxEveryMonths))
+            return $"Enter how many months apart it is, 1 to {MaxEveryMonths} (24 for every two years).";
+        if (bill.IsTransfer)
+        {
+            if (bill.CashAccountId is null)
+                return "Choose the account a transfer comes from.";
+            if (bill.CashAccountId == bill.ToAccountId)
+                return "A transfer needs two different accounts.";
+            if (bill.IsIncome || bill.IsSinkingFund)
+                return "A transfer can't also be income or a sinking fund.";
+        }
+        return null;
     }
 
     /// <summary>Whether a ledger amount looks like this bill: within 5% or a dollar of it.</summary>
@@ -123,6 +165,9 @@ public sealed class PersonalBillService(IDbConnectionFactory db)
         public bool bIsSinkingFund { get; init; }
         public bool bIsActive { get; init; }
         public bool bIsIncome { get; init; }
+        public int? iEveryMonths { get; init; }
+        public int? iCashAccountID { get; init; }
+        public int? iToAccountID { get; init; }
     }
 
     public async Task<IReadOnlyList<PersonalBill>> GetBillsAsync(int portfolioId)
@@ -135,7 +180,8 @@ public sealed class PersonalBillService(IDbConnectionFactory db)
                 """, new { portfolioId });
             return rows.Select(r => new PersonalBill(r.iBillID, r.strName, r.dblAmount,
                     Enum.TryParse<BillFrequency>(r.strFrequency, out var f) ? f : BillFrequency.Monthly,
-                    DateOnly.FromDateTime(r.dtmDueDate), r.iAccountID, r.bIsSinkingFund, r.bIsActive, r.bIsIncome))
+                    DateOnly.FromDateTime(r.dtmDueDate), r.iAccountID, r.bIsSinkingFund, r.bIsActive, r.bIsIncome,
+                    r.iEveryMonths, r.iCashAccountID, r.iToAccountID))
                 .ToList();
         }
         catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 208)
@@ -173,6 +219,8 @@ public sealed class PersonalBillService(IDbConnectionFactory db)
             return ProcResult.Failed("Enter a name for the bill, up to 100 characters.");
         if (bill.Amount <= 0)
             return ProcResult.Failed("Enter the amount, more than zero.");
+        if (PersonalBillRules.Check(bill) is { } problem)
+            return ProcResult.Failed(problem);
         await using var con = db.Create();
         var p = new DynamicParameters(new
         {
@@ -188,6 +236,13 @@ public sealed class PersonalBillService(IDbConnectionFactory db)
         });
         if (bill.IsIncome)
             p.Add("bIsIncome", true); // only income needs 2026-12-25-03; bills still save before it runs
+        // These need 2026-12-25-06; sent only when used, so other items still save before it runs
+        if (bill.Frequency == BillFrequency.EveryNMonths)
+            p.Add("iEveryMonths", bill.EveryMonths);
+        if (bill.CashAccountId is not null)
+            p.Add("iCashAccountID", bill.CashAccountId);
+        if (bill.ToAccountId is not null)
+            p.Add("iToAccountID", bill.ToAccountId);
         var row = await con.QuerySingleAsync<(string Result, int? Id)>("uspSavePersonalBill", p, commandType: CommandType.StoredProcedure);
         return ProcResult.From(row.Result, "Success", row.Id);
     }
