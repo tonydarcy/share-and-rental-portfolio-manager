@@ -22,7 +22,8 @@ public sealed class McpServer(AgentTools tools, AgentToolRunner runner, SiteBran
         + "Tools that change things (add_, edit_, delete_, save_, set_, send_, import_, allocate_ and match_ tools) "
         + "go through the same rules as the web site and are logged; an edit takes only the fields that change. Dates are yyyy-mm-dd. "
         + "To code bank transactions: import_bank_transactions, then list_unallocated, then find_bank_transaction_matches "
-        + "and match_bank_transaction, or list_ledger_accounts and allocate_bank_transaction.";
+        + "and match_bank_transaction, or list_ledger_accounts and allocate_bank_transaction. "
+        + "To set up Redbark bank feeds: get_bank_feed, connect_bank_feed, link_bank_feed_account, then sync_bank_feed (since goes back to a past date).";
 
     public async Task<IResult> HandleAsync(HttpContext http)
     {

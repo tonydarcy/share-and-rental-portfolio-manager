@@ -1,18 +1,17 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
-using PortfolioManager.Core.Accounting;
 using PortfolioManager.Core.BankFeeds;
 using PortfolioManager.Core.Portfolios;
 using PortfolioManager.Web.Services;
 
 namespace PortfolioManager.Web.Pages.Accounting;
 
-public class BankFeedsModel(CurrentPortfolio current, BankFeedService feeds, ChartOfAccountsService chart, ILogger<BankFeedsModel> logger) : PageModel
+public class BankFeedsModel(CurrentPortfolio current, BankFeedService feeds, ILogger<BankFeedsModel> logger) : PageModel
 {
     public PortfolioSummary? Portfolio { get; private set; }
     public BankFeedConnection? Connection { get; private set; }
     public IReadOnlyList<BankFeedAccount> Accounts { get; private set; } = [];
-    public IReadOnlyList<AccountChoice> BankAccounts { get; private set; } = [];
+    public IReadOnlyList<BankFeedTarget> BankAccounts { get; private set; } = [];
 
     /// <summary>False when the database migration hasn't been run yet.</summary>
     public bool Ready { get; private set; } = true;
@@ -28,6 +27,14 @@ public class BankFeedsModel(CurrentPortfolio current, BankFeedService feeds, Cha
 
     [BindProperty]
     public bool ApplyRules { get; set; }
+
+    /// <summary>Go back to this date (Get transactions back to).</summary>
+    [BindProperty]
+    public DateOnly? Since { get; set; }
+
+    /// <summary>The Redbark account to go back for; blank = every linked account.</summary>
+    [BindProperty]
+    public string? SinceAccount { get; set; }
 
     [TempData]
     public string? Done { get; set; }
@@ -96,6 +103,19 @@ public class BankFeedsModel(CurrentPortfolio current, BankFeedService feeds, Cha
         return await RunAsync(async () => (await feeds.SyncAsync(Portfolio!.PortfolioId, HttpContext.RequestAborted)).Summary);
     }
 
+    public async Task<IActionResult> OnPostSyncBackAsync()
+    {
+        if (!await LoadAsync())
+            return Forbid();
+        if (Since is null)
+        {
+            Problems = "Pick the date to go back to.";
+            return RedirectToPage();
+        }
+        return await RunAsync(async () => (await feeds.SyncAsync(Portfolio!.PortfolioId, Since,
+            string.IsNullOrEmpty(SinceAccount) ? null : SinceAccount, HttpContext.RequestAborted)).Summary);
+    }
+
     public async Task<IActionResult> OnPostDisconnectAsync()
     {
         if (!await LoadAsync())
@@ -147,9 +167,9 @@ public class BankFeedsModel(CurrentPortfolio current, BankFeedService feeds, Cha
         Portfolio = await current.GetSelectedAsync();
         if (Portfolio is null)
             return false;
-        BankAccounts = await chart.GetImportAccountsAsync(Portfolio.PortfolioId);
         try
         {
+            BankAccounts = await feeds.GetTargetsAsync(Portfolio.PortfolioId);
             Connection = await feeds.GetConnectionAsync(Portfolio.PortfolioId);
             Accounts = await feeds.GetAccountsAsync(Portfolio.PortfolioId);
         }

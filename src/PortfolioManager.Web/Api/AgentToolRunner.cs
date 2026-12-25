@@ -88,16 +88,28 @@ public sealed class AgentToolRunner(AgentTools tools, PortfolioService portfolio
 
     /// <summary>
     /// What a call sent, for the change log. A file's base64 (add_attachment) is replaced by its length, so it doesn't fill
-    /// the log's 4,000 characters and push out the fields that say what it was for.
+    /// the log's 4,000 characters and push out the fields that say what it was for. An API key is cut to its last four characters.
     /// </summary>
     public static string? AuditDetail(JsonElement args)
     {
         if (args.ValueKind == JsonValueKind.Undefined)
             return null;
-        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("contentBase64", out var content))
+        var hasFile = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("contentBase64", out _);
+        var hasKey = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("apiKey", out _);
+        if (!hasFile && !hasKey)
             return args.GetRawText();
         var node = System.Text.Json.Nodes.JsonNode.Parse(args.GetRawText())!.AsObject();
-        node["contentBase64"] = $"({(content.ValueKind == JsonValueKind.String ? content.GetString()!.Length : 0)} characters)";
+        if (hasFile)
+        {
+            var content = args.GetProperty("contentBase64");
+            node["contentBase64"] = $"({(content.ValueKind == JsonValueKind.String ? content.GetString()!.Length : 0)} characters)";
+        }
+        if (hasKey)
+        {
+            // A Redbark key (connect_bank_feed) is never written to the log; its last four characters say which one it was
+            var key = args.GetProperty("apiKey");
+            node["apiKey"] = key.ValueKind == JsonValueKind.String ? PortfolioManager.Core.BankFeeds.BankFeedService.KeyHint(key.GetString()!.Trim()) : "(hidden)";
+        }
         return node.ToJsonString();
     }
 

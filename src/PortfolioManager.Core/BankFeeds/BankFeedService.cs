@@ -20,11 +20,12 @@ public sealed record BankFeedAccount(string ExternalId, string Name, string? Cur
 
 public sealed record BankFeedLink(string ExternalId, int? AccountId, DateOnly? ImportFrom);
 
-public sealed record BankFeedResult(int Imported, int Allocated, IReadOnlyList<string> Notes)
+public sealed record BankFeedResult(int Imported, int Allocated, IReadOnlyList<string> Notes, int AlreadyInLedger = 0)
 {
     public string Summary =>
         (Imported == 0 ? "No new transactions." : $"Imported {Imported} new transaction{(Imported == 1 ? "" : "s")}" +
             (Allocated > 0 ? $", {Allocated} allocated by your rules." : "."))
+        + (AlreadyInLedger > 0 ? $" Skipped {AlreadyInLedger} already in your ledger from a statement import." : "")
         + (Notes.Count > 0 ? " " + string.Join(" ", Notes) : "");
 }
 
@@ -106,6 +107,28 @@ public sealed class BankFeedService(IDbConnectionFactory db, RedbarkApiClient ap
             r.ImportFrom is { } f ? DateOnly.FromDateTime(f) : null, r.LastTransaction is { } l ? DateOnly.FromDateTime(l) : null)).ToList();
     }
 
+    /// <summary>
+    /// The ledger accounts a feed can go into, cash accounts first, then credit cards, then loans, then the rest
+    /// (see <see cref="BankFeedTargets"/>).
+    /// </summary>
+    public async Task<IReadOnlyList<BankFeedTarget>> GetTargetsAsync(int portfolioId)
+    {
+        var choices = await chart.GetImportAccountsAsync(portfolioId);
+        var accounts = await chart.GetAccountsAsync(portfolioId);
+        HashSet<int> loans;
+        try
+        {
+            await using var con = db.Create();
+            loans = (await con.QueryAsync<int>(
+                "SELECT iAccountID FROM tblLoans WHERE iUserID = @portfolioId AND iAccountID IS NOT NULL", new { portfolioId })).ToHashSet();
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 207 or 208)
+        {
+            loans = []; // the loans-in-ledger migrations haven't been run
+        }
+        return BankFeedTargets.Order(choices, accounts, loans);
+    }
+
     /// <summary>Saves which ledger bank account each Redbark account feeds. Returns an error, or null.</summary>
     public async Task<string?> SaveLinksAsync(int portfolioId, IReadOnlyList<BankFeedLink> links)
     {
@@ -173,14 +196,34 @@ public sealed class BankFeedService(IDbConnectionFactory db, RedbarkApiClient ap
         return (picked, foreign);
     }
 
-    /// <summary>Pulls new transactions for every linked account into the bank import, then runs the allocation rules.</summary>
-    public async Task<BankFeedResult> SyncAsync(int portfolioId, CancellationToken ct = default)
+    /// <summary>Longest date range asked of Redbark in one go, so a long catch-up stays under its 5,000-row cap.</summary>
+    public const int ChunkDays = 90;
+
+    /// <summary>
+    /// Pulls new transactions for every linked account (or just <paramref name="externalAccountId"/>) into the bank import,
+    /// then runs the allocation rules. With <paramref name="since"/>, it goes back to that date instead of carrying on from
+    /// the newest line, and moves an account's start date back to it if it was later. Lines already fed in are never
+    /// imported again, and lines already in the ledger from a statement file (same day and amount) are skipped.
+    /// </summary>
+    public async Task<BankFeedResult> SyncAsync(int portfolioId, CancellationToken ct = default) => await SyncAsync(portfolioId, null, null, ct);
+
+    public async Task<BankFeedResult> SyncAsync(int portfolioId, DateOnly? since, string? externalAccountId, CancellationToken ct = default)
     {
         var connection = await GetConnectionAsync(portfolioId) ?? throw new RedbarkApiException("Bank feeds aren't connected for this portfolio.");
-        var key = await GetKeyAsync(portfolioId);
         var today = DateOnly.FromDateTime(DateTime.Today);
+        if (since > today)
+            throw new RedbarkApiException("The date to go back to can't be in the future.");
+        var linked = (await GetAccountsAsync(portfolioId)).Where(a => a.AccountId is not null).ToList();
+        if (externalAccountId is not null)
+        {
+            linked = linked.Where(a => a.ExternalId == externalAccountId).ToList();
+            if (linked.Count == 0)
+                throw new RedbarkApiException("That Redbark account isn't linked to a bank account here. Link it first.");
+        }
+        var key = await GetKeyAsync(portfolioId);
         var notes = new List<string>();
         var imported = 0;
+        var skipped = 0;
 
         await using (var con = db.Create())
         {
@@ -192,11 +235,22 @@ public sealed class BankFeedService(IDbConnectionFactory db, RedbarkApiClient ap
                 """, new { portfolioId });
         }
 
-        foreach (var account in (await GetAccountsAsync(portfolioId)).Where(a => a.AccountId is not null))
+        foreach (var account in linked)
         {
             var importFrom = account.ImportFrom ?? await DefaultStartAsync(portfolioId, account.AccountId!.Value);
-            var (from, to) = Window(importFrom, account.LastTransaction, today);
-            var fetched = await api.GetTransactionsAsync(key, account.ExternalId, from, to, ct);
+            if (since is { } back && back < importFrom)
+            {
+                importFrom = back;
+                await using var con = db.Create();
+                await con.ExecuteAsync("""
+                    UPDATE tblBankFeedAccount SET dtmImportFrom = @back
+                    WHERE iUserId = @portfolioId AND strExternalAccountId = @ExternalId
+                    """, new { portfolioId, account.ExternalId, back = back.ToDateTime(TimeOnly.MinValue) });
+            }
+            var (from, to) = since is { } s ? (s, today) : Window(importFrom, account.LastTransaction, today);
+            var fetched = new List<RedbarkTransaction>();
+            foreach (var (f, t) in Chunks(from, to, ChunkDays))
+                fetched.AddRange(await api.GetTransactionsAsync(key, account.ExternalId, f, t, ct));
 
             HashSet<string> seen;
             await using (var con = db.Create())
@@ -206,6 +260,12 @@ public sealed class BankFeedService(IDbConnectionFactory db, RedbarkApiClient ap
                     """, new { portfolioId, account.ExternalId, from = from.ToDateTime(TimeOnly.MinValue) })).ToHashSet();
 
             var (fresh, foreign) = PickNew(fetched, importFrom, account.Currency, seen);
+            if (fresh.Count > 0)
+            {
+                var before = fresh.Count;
+                fresh = SkipAlreadyInLedger(fresh, await GetStatementLinesAsync(portfolioId, account.AccountId!.Value, fresh.Min(t => t.Date), to));
+                skipped += before - fresh.Count;
+            }
             if (foreign > 0)
                 notes.Add($"{account.Name}: {foreign} foreign-currency transaction{(foreign == 1 ? " was" : "s were")} left out; enter {(foreign == 1 ? "it" : "them")} by hand.");
             if (fresh.Count == 0)
@@ -239,9 +299,53 @@ public sealed class BankFeedService(IDbConnectionFactory db, RedbarkApiClient ap
         if (imported > 0 && connection.ApplyRules)
             allocated = (await rules.ApplyAsync(portfolioId)).Allocated;
 
-        var result = new BankFeedResult(imported, allocated, notes);
+        var result = new BankFeedResult(imported, allocated, notes, skipped);
         await RecordAsync(portfolioId, result.Summary);
         return result;
+    }
+
+    /// <summary>The range split into pieces of at most <paramref name="days"/> days, oldest first.</summary>
+    public static IEnumerable<(DateOnly From, DateOnly To)> Chunks(DateOnly from, DateOnly to, int days)
+    {
+        for (var start = from; start <= to; start = start.AddDays(days))
+        {
+            var end = start.AddDays(days - 1);
+            yield return (start, end > to ? to : end);
+        }
+    }
+
+    /// <summary>
+    /// Leaves out feed lines whose day and amount match a line already in the account from a statement file, one for one
+    /// (two identical coffees on a day need two lines in the ledger to both be skipped).
+    /// </summary>
+    public static List<RedbarkTransaction> SkipAlreadyInLedger(IEnumerable<RedbarkTransaction> fresh, IEnumerable<(DateOnly Date, decimal Amount)> existing)
+    {
+        var left = existing.GroupBy(e => e).ToDictionary(g => g.Key, g => g.Count());
+        var keep = new List<RedbarkTransaction>();
+        foreach (var t in fresh)
+        {
+            var k = (t.Date, t.Amount);
+            if (left.TryGetValue(k, out var n) && n > 0)
+                left[k] = n - 1;
+            else
+                keep.Add(t);
+        }
+        return keep;
+    }
+
+    /// <summary>Bank-import lines in the account between the dates that didn't come from the feed (i.e. from statement files).</summary>
+    private async Task<IReadOnlyList<(DateOnly Date, decimal Amount)>> GetStatementLinesAsync(int portfolioId, int bankAccountId, DateOnly from, DateOnly to)
+    {
+        await using var con = db.Create();
+        var rows = await con.QueryAsync<(DateTime Date, decimal Amount)>("""
+            SELECT J.dtmTransactionDate, CAST(JL.dblDebit - JL.dblCredit AS DECIMAL(19,4))
+            FROM tblJournal J
+            JOIN tblJournalLines JL ON JL.iJournalID = J.iJournalID
+            WHERE J.iUserID = @portfolioId AND J.strSourceModule = 'BankImport' AND JL.iAccountID = @bankAccountId
+              AND J.dtmTransactionDate >= @from AND J.dtmTransactionDate < DATEADD(DAY, 1, @to)
+              AND NOT EXISTS (SELECT 1 FROM tblBankFeedTransaction F WHERE F.iUserId = @portfolioId AND F.strBatchID = J.strBatchID)
+            """, new { portfolioId, bankAccountId, from = from.ToDateTime(TimeOnly.MinValue), to = to.ToDateTime(TimeOnly.MinValue) });
+        return rows.Select(r => (DateOnly.FromDateTime(r.Date), r.Amount)).ToList();
     }
 
     /// <summary>Portfolios with the daily feed on whose last run was 20 hours or more ago (or never).</summary>
