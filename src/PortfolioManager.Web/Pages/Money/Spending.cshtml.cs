@@ -37,6 +37,7 @@ public class SpendingModel(CurrentPortfolio current, PersonalSpendingService spe
         if (!await LoadPortfolioAsync() || !CanEdit)
             return Forbid();
         var result = await RunAsync(() => spending.SetUpAsync(PortfolioId));
+        current.ForgetMenu(PortfolioId); // the Money menu shows once this is set up
         return Done(result, "Personal spending categories added. Code bank transactions to them on the Unallocated transactions page.", Route());
     }
 

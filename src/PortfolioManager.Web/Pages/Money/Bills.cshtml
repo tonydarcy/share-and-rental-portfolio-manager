@@ -8,7 +8,7 @@
 
 <div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom gap-2">
     <h1 class="h2 mb-0">Bills and sinking funds</h1>
-    <a asp-page="/Money/Spending" class="btn btn-sm btn-outline-secondary">Spending and budget</a>
+    <a asp-page="/Money/Index" class="btn btn-sm btn-outline-secondary">Money overview</a>
 </div>
 
 @if (Model.Portfolio is null)
@@ -61,7 +61,7 @@
                                     }
                                     else if (s.Bill.AccountId is null)
                                     {
-                                        <span class="text-muted">No account</span>
+                                        <span class="text-muted" title="Pick the account it's coded to (Edit) to see when it was last paid">-</span>
                                     }
                                     else
                                     {
@@ -119,7 +119,7 @@
             <div class="col-md-3">
                 <label class="form-label" asp-for="Input.Frequency">How often</label>
                 <select asp-for="Input.Frequency" class="form-select">
-                    @foreach (var f in Enum.GetValues<BillFrequency>()) { <option value="@f">@PersonalBillRules.Label(f)</option> }
+                    @foreach (var f in PersonalBillRules.Regular) { <option value="@f">@PersonalBillRules.Label(f)</option> }
                 </select>
             </div>
             <div class="col-md-4"><label class="form-label" asp-for="Input.DueDate">A due date</label><input asp-for="Input.DueDate" type="date" class="form-control" required /></div>

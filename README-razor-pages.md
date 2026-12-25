@@ -348,6 +348,16 @@ over a SQL Server database whose stored procedures post the double-entry journal
   today's balance of the ticked bank, offset and savings accounts, adding money coming in (pay, rent: kept as income
   items in `tblPersonalBills`) and taking off active bills (sinking funds left out) on their due dates, with a running
   balance, the lowest point and a warning on the first day cash runs short. Pure logic: `Core/Money/CashCalendar.cs`.
+  One-off amounts in or out (frequency `Once`) can be added there too.
+- **Money overview, savings goals, net worth and FIRE** (migration 2026-12-25-04-money-goals-net-worth.sql):
+  Money > Money overview shows this month's spending, unpaid bills due in two weeks, the cash calendar's low point,
+  goals and net worth, with a getting-started list. *Savings goals*: target, weekly amount, optional date and optional
+  savings account (its balance is the amount saved); shows the finish date and the weekly amount the date needs.
+  *Net worth*: dated snapshots of what's owned and owed, with a chart; a new snapshot starts from the last one with the
+  share portfolio's market value and the cash calendar's accounts filled in fresh. *Financial independence (FIRE)*:
+  FIRE number = yearly spending / withdrawal rate, and years to get there at a real return, started from the site's own
+  figures (nothing saved). Account pickers offer likely bank accounts first (assets 1000 to 1199 or under 1100, and
+  liabilities named card). Pure logic: `Core/Money/SavingsGoals.cs`, `Core/Money/NetWorth.cs` (`NetWorthRules`, `FireRules`).
 - **October 2026 extras** (migrations 2026-10-26-01 to -07):
   - *Part units*: trades, DRPs, demergers, takeovers and option exercises take up to 8 decimal places (`FormRules.UnitsProblem`),
     and journal descriptions show them without trailing zeros (`fnUnitsText`).
@@ -764,6 +774,10 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
 - `2026-12-25-03-cash-calendar.sql`: Money > Cash calendar. Adds `tblPersonalBills.bIsIncome` (money coming in, such
   as net pay and rent), `tblCashCalendarAccounts` (the accounts whose balance is "Cash today") and
   `uspSaveCashCalendarAccounts`, and lets `uspSavePersonalBill` take `@bIsIncome`. Run after `-02`.
+- `2026-12-25-04-money-goals-net-worth.sql`: Money > Savings goals and Net worth, and one-off cash calendar items.
+  `uspSavePersonalBill` accepts frequency `Once`; adds `tblSavingsGoals` (`uspSaveSavingsGoal`, `uspDeleteSavingsGoal`),
+  `tblNetWorthSnapshots` and `tblNetWorthLines` (`uspSaveNetWorthSnapshot` replaces a date's snapshot from XML lines,
+  `uspDeleteNetWorthSnapshot`), and has `uspGetMenuUsage` also count goals and snapshots for `HasMoney`. Run after `-03`.
 
 ## API and MCP server
 

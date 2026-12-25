@@ -35,6 +35,12 @@ public static class CashCalendarRules
     /// <summary>Every due date of an item from <paramref name="from"/> to <paramref name="to"/>, both included.</summary>
     public static IEnumerable<DateOnly> Occurrences(PersonalBill item, DateOnly from, DateOnly to)
     {
+        if (item.Frequency == BillFrequency.Once)
+        {
+            if (item.DueDate >= from && item.DueDate <= to)
+                yield return item.DueDate;
+            yield break;
+        }
         var first = PersonalBillRules.NextDue(item.DueDate, item.Frequency, from);
         // Step from the saved date so month ends stay put
         var n = 0;
@@ -63,6 +69,23 @@ public static class CashCalendarRules
             list.Add(new CashDay(g.Key, dayEvents, balance));
         }
         return new CashCalendarReport(today, to, opening, list);
+    }
+
+    /// <summary>
+    /// Whether an account looks like money in the bank (or a card): an asset numbered 1000 to 1199 or under 1100 Cash at
+    /// Bank, or a liability with "card" in its name. Others are offered behind "Show all accounts".
+    /// </summary>
+    public static bool LooksLikeCash(LedgerAccount a, IReadOnlyDictionary<int, LedgerAccount> byId) =>
+        !a.IsInactive && (
+            (a.Type == "Asset" && (a.Number is >= 1000 and <= 1199 || (a.ParentId is { } p && byId.TryGetValue(p, out var parent) && parent.Number == 1100)))
+            || (a.Type == "Liability" && a.Name.Contains("card", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>Balance sheet accounts for a picker: likely cash accounts first, then every other active asset or liability.</summary>
+    public static (IReadOnlyList<LedgerAccount> Likely, IReadOnlyList<LedgerAccount> Others) CashChoices(IReadOnlyList<LedgerAccount> accounts)
+    {
+        var byId = accounts.ToDictionary(a => a.AccountId);
+        var sheet = accounts.Where(a => a.Type is "Asset" or "Liability" && !a.IsInactive && a.Postable != false).OrderBy(a => a.Number).ToList();
+        return (sheet.Where(a => LooksLikeCash(a, byId)).ToList(), sheet.Where(a => !LooksLikeCash(a, byId)).ToList());
     }
 
     public static string AccountsXml(IEnumerable<int> accountIds) =>

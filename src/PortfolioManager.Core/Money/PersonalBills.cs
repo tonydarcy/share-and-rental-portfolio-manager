@@ -4,8 +4,8 @@ using PortfolioManager.Core.Data;
 
 namespace PortfolioManager.Core.Money;
 
-/// <summary>How often a bill comes. Stored by name in tblPersonalBills.strFrequency.</summary>
-public enum BillFrequency { Weekly, Fortnightly, Monthly, Quarterly, HalfYearly, Yearly }
+/// <summary>How often a bill comes. Stored by name in tblPersonalBills.strFrequency. Once is a one-off cash calendar item.</summary>
+public enum BillFrequency { Weekly, Fortnightly, Monthly, Quarterly, HalfYearly, Yearly, Once }
 
 /// <summary>One regular bill or sinking fund, or (IsIncome) money coming in such as net pay or rent (tblPersonalBills).</summary>
 public sealed record PersonalBill(int BillId, string Name, decimal Amount, BillFrequency Frequency, DateOnly DueDate,
@@ -31,11 +31,16 @@ public static class PersonalBillRules
     public static string Label(BillFrequency f) => f switch
     {
         BillFrequency.HalfYearly => "Half-yearly",
+        BillFrequency.Once => "Once only",
         _ => f.ToString(),
     };
 
+    /// <summary>The frequencies a regular bill can have (everything but Once).</summary>
+    public static readonly IReadOnlyList<BillFrequency> Regular = [.. Enum.GetValues<BillFrequency>().Where(f => f != BillFrequency.Once)];
+
     public static decimal PerYear(decimal amount, BillFrequency f) => amount * f switch
     {
+        BillFrequency.Once => 0m,
         BillFrequency.Weekly => 52m,
         BillFrequency.Fortnightly => 26m,
         BillFrequency.Monthly => 12m,
@@ -52,12 +57,15 @@ public static class PersonalBillRules
         BillFrequency.Monthly => date.AddMonths(steps),
         BillFrequency.Quarterly => date.AddMonths(3 * steps),
         BillFrequency.HalfYearly => date.AddMonths(6 * steps),
+        BillFrequency.Once => date,
         _ => date.AddYears(steps),
     };
 
     /// <summary>The first due date on or after today, stepping from the saved one (forwards or back).</summary>
     public static DateOnly NextDue(DateOnly dueDate, BillFrequency f, DateOnly today)
     {
+        if (f == BillFrequency.Once)
+            return dueDate;
         // Step from the saved date each time (not from the last result) so a 31st stays the 31st where the month has one
         var n = 0;
         if (dueDate < today)
@@ -84,6 +92,8 @@ public static class PersonalBillRules
 
     public static BillStatus Status(PersonalBill bill, DateOnly today, BillPayment? lastPaid = null)
     {
+        if (bill.Frequency == BillFrequency.Once)
+            return new BillStatus(bill, bill.DueDate, bill.DueDate, bill.DueDate.DayNumber - today.DayNumber, bill.Amount, lastPaid);
         var next = NextDue(bill.DueDate, bill.Frequency, today);
         // Find the step back from the saved date too, so month ends stay put
         var n = 0;

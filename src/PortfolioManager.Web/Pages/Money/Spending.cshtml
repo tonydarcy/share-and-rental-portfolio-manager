@@ -13,9 +13,12 @@
     <h1 class="h2 mb-0">Spending and budget</h1>
     @if (r?.IsSetUp == true)
     {
+        <div class="d-flex gap-2">
+        <a asp-page="/Money/Index" class="btn btn-sm btn-outline-secondary">Money overview</a>
         <div class="btn-group" role="group" aria-label="Show">
             <a asp-route-view="week" asp-route-date="@p.From.ToString("yyyy-MM-dd")" class="btn btn-sm @(view == "week" ? "btn-primary" : "btn-outline-primary")">Week</a>
             <a asp-route-view="month" asp-route-date="@p.From.ToString("yyyy-MM-dd")" class="btn btn-sm @(view == "month" ? "btn-primary" : "btn-outline-primary")">Month</a>
+        </div>
         </div>
     }
 </div>
@@ -53,7 +56,7 @@
 
 <div class="row g-3 mb-3">
     <div class="col-sm-4"><div class="card shadow-sm card-body"><div class="text-muted small">Spent</div><div class="fs-4">@r.Spent.ToString("C")</div></div></div>
-    <div class="col-sm-4"><div class="card shadow-sm card-body"><div class="text-muted small">Budget</div><div class="fs-4">@(r.Budget > 0 ? r.Budget.ToString("C") : "Not set")</div></div></div>
+    <div class="col-sm-4"><div class="card shadow-sm card-body"><div class="text-muted small">Budget</div><div class="fs-4">@(r.Budget > 0 ? r.Budget.ToString("C") : "Not set")</div>@if (r.Budget == 0 && Model.CanEdit) { <a asp-route-view="@Model.View" asp-route-date="@Model.Date?.ToString("yyyy-MM-dd")" asp-route-budget="true" class="small">Set a budget</a> }</div></div>
     <div class="col-sm-4"><div class="card shadow-sm card-body"><div class="text-muted small">@(view == "week" ? "Last week" : "Last month")</div><div class="fs-4">@r.PreviousSpent.ToString("C")</div></div></div>
 </div>
 

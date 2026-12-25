@@ -1,0 +1,77 @@
+@page
+@model PortfolioManager.Web.Pages.Money.FireModel
+@{
+    ViewData["Title"] = "Financial independence";
+    var reached = Model.Years;
+}
+
+<div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom gap-2">
+    <h1 class="h2 mb-0">Financial independence (FIRE)</h1>
+    <a asp-page="/Money/Index" class="btn btn-sm btn-outline-secondary">Money overview</a>
+</div>
+
+@if (Model.Portfolio is null)
+{
+    <div class="alert alert-info">You don't have access to any portfolios yet.</div>
+    return;
+}
+
+<div class="row g-3">
+    <div class="col-lg-4">
+        <form method="get" class="card shadow-sm card-body">
+            <div class="mb-2"><label class="form-label" asp-for="Invested">Invested now</label><input asp-for="Invested" type="number" step="1" min="0" class="form-control" /></div>
+            <div class="mb-2"><label class="form-label" asp-for="Spending">Spending a year</label><input asp-for="Spending" type="number" step="1" min="0" class="form-control" /></div>
+            <div class="mb-2"><label class="form-label" asp-for="Saving">Invested each year</label><input asp-for="Saving" type="number" step="1" min="0" class="form-control" /></div>
+            <div class="row g-2 mb-2">
+                <div class="col-6"><label class="form-label" asp-for="Return">Return after inflation %</label><input asp-for="Return" type="number" step="0.1" class="form-control" /></div>
+                <div class="col-6"><label class="form-label" asp-for="Rate">Withdrawal rate %</label><input asp-for="Rate" type="number" step="0.1" min="0.1" class="form-control" /></div>
+            </div>
+            <button type="submit" class="btn btn-primary">Work it out</button>
+            @if (Model.UsedDefaults)
+            {
+                <p class="small text-muted mt-2 mb-0">Started from this portfolio's value, your last 12 months of personal spending (or your bills), and your pay and rent less spending. Change any figure.</p>
+            }
+        </form>
+    </div>
+    <div class="col-lg-8">
+        <div class="row g-3 mb-3">
+            <div class="col-sm-6"><div class="card shadow-sm card-body"><div class="text-muted small">Enough to live on (FIRE number)</div><div class="fs-4">@Model.Target.ToString("C0")</div>
+                <div class="small text-muted">Spending ÷ @Model.Rate%</div></div></div>
+            <div class="col-sm-6"><div class="card shadow-sm card-body"><div class="text-muted small">Time to get there</div>
+                <div class="fs-4">@(reached switch { 0 => "You're there", 1 => $"1 year ({DateTime.Today.Year + 1})", { } y => $"{y} years ({DateTime.Today.Year + y})", null => "More than 60 years" })</div>
+                <div class="small text-muted">At @Model.Return% a year after inflation</div></div></div>
+        </div>
+        @if (Model.Path.Count > 1)
+        {
+            <div class="card shadow-sm card-body mb-3"><div style="height: 260px"><canvas id="fireChart" role="img" aria-label="Invested balance by year"></canvas></div></div>
+        }
+        <p class="small text-muted">A rough guide only, in today's dollars, and not financial advice. It assumes a steady return, which real markets don't give.
+            If you count super in "Invested now", remember you usually can't use it until your preservation age (60 for most people).
+            The age pension and tax on withdrawals aren't included.</p>
+    </div>
+</div>
+
+@section Scripts {
+    @if (Model.Path.Count > 1)
+    {
+        <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js" integrity="sha384-dug+JxfBvklEQdJ4AYuBBAIScUz0bVN73xpy273gcAwHjb3qI0fXmuYNaNfdyYJG" crossorigin="anonymous"></script>
+        <script>
+            const path = @Json.Serialize(Model.Path);
+            const target = @Json.Serialize(Model.Target);
+            const year0 = new Date().getFullYear();
+            const money = v => v.toLocaleString(pmLocale, { style: 'currency', currency: pmCurrency, maximumFractionDigits: 0 });
+            new Chart(document.getElementById('fireChart'), {
+                type: 'line',
+                data: {
+                    labels: path.map((_, i) => year0 + i),
+                    datasets: [
+                        { label: 'Invested', data: path, borderColor: '#198754', backgroundColor: 'rgba(25,135,84,.1)', fill: true, tension: .2 },
+                        { label: 'FIRE number', data: path.map(() => target), borderColor: '#6c757d', borderDash: [4, 4], pointRadius: 0 }
+                    ]
+                },
+                options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+                    plugins: { tooltip: { callbacks: { label: c => `${c.dataset.label}: ${money(c.parsed.y)}` } } }, scales: { y: { ticks: { callback: money } } } }
+            });
+        </script>
+    }
+}

@@ -44,7 +44,7 @@ public class BillsModel(CurrentPortfolio current, PersonalBillService bills, Cha
         if (Edit is > 0)
         {
             var b = (await bills.GetBillsAsync(PortfolioId)).FirstOrDefault(x => x.BillId == Edit);
-            if (b is not null && !b.IsIncome)
+            if (b is not null && !b.IsIncome && b.Frequency != BillFrequency.Once)
                 Input = new BillInput
                 {
                     BillId = b.BillId, Name = b.Name, Amount = b.Amount, Frequency = b.Frequency, DueDate = b.DueDate,
@@ -62,6 +62,7 @@ public class BillsModel(CurrentPortfolio current, PersonalBillService bills, Cha
         var bill = new PersonalBill(Input.BillId, Input.Name, Input.Amount.Value, Input.Frequency, Input.DueDate.Value,
             Input.AccountId is > 0 ? Input.AccountId : null, Input.IsSinkingFund, Input.IsActive);
         var result = await RunAsync(() => bills.SaveAsync(PortfolioId, bill));
+        current.ForgetMenu(PortfolioId);
         return Done(result, Input.BillId == 0 ? $"\"{Input.Name.Trim()}\" added." : $"\"{Input.Name.Trim()}\" saved.");
     }
 
@@ -75,8 +76,8 @@ public class BillsModel(CurrentPortfolio current, PersonalBillService bills, Cha
 
     private async Task LoadAsync()
     {
-        Active = (await bills.GetStatusAsync(PortfolioId, Today)).Where(s => !s.Bill.IsIncome).ToList();
-        Inactive = (await bills.GetBillsAsync(PortfolioId)).Where(b => !b.IsActive && !b.IsIncome).ToList();
+        Active = (await bills.GetStatusAsync(PortfolioId, Today)).Where(s => !s.Bill.IsIncome && s.Bill.Frequency != BillFrequency.Once).ToList();
+        Inactive = (await bills.GetBillsAsync(PortfolioId)).Where(b => !b.IsActive && !b.IsIncome && b.Frequency != BillFrequency.Once).ToList();
         // Personal spending categories first, then expense accounts (some bills are deductible)
         var all = await chart.GetAccountsAsync(PortfolioId);
         var personal = PersonalSpendingRules.Categories(all, PersonalSpendingRules.Parent(all));
