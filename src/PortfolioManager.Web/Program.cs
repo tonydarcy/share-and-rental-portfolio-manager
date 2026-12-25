@@ -161,6 +161,8 @@ builder.Services.AddScoped<PortfolioManager.Core.Assets.FixedAssetService>();
 builder.Services.AddScoped<TrackingService>();
 builder.Services.AddScoped<BudgetService>();
 builder.Services.AddScoped<PortfolioManager.Core.Money.PersonalSpendingService>();
+builder.Services.AddScoped<PortfolioManager.Core.Money.PersonalBillService>();
+builder.Services.AddScoped<PortfolioManager.Core.Money.CashCalendarService>();
 builder.Services.AddScoped<ForeignCurrencyService>();
 builder.Services.AddSingleton(new PortfolioManager.Core.Reading.DocumentReadingOptions(
     builder.Configuration["DocumentReading:AnthropicApiKey"],

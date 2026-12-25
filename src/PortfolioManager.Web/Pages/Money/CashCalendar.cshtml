@@ -1,0 +1,130 @@
+@page
+@model PortfolioManager.Web.Pages.Money.CashCalendarModel
+@using PortfolioManager.Core.Money
+@{
+    ViewData["Title"] = "Cash calendar";
+    var r = Model.Report;
+}
+
+<div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom gap-2">
+    <h1 class="h2 mb-0">Cash calendar</h1>
+    <a asp-page="/Money/Bills" class="btn btn-sm btn-outline-secondary">Bills and sinking funds</a>
+</div>
+
+@if (Model.Portfolio is null || r is null)
+{
+    <div class="alert alert-info">You don't have access to any portfolios yet.</div>
+    return;
+}
+
+<p class="text-muted">The next @CashCalendarRules.DefaultDays days: today's cash, plus money coming in and the bills on the
+    <a asp-page="/Money/Bills">Bills</a> page (@Model.BillCount active). Sinking funds aren't included because they're saved up, not paid on a date.</p>
+
+<div class="row g-3 mb-3">
+    <div class="col-6 col-md"><div class="card shadow-sm card-body"><div class="text-muted small">Cash today</div><div class="fs-5">@r.Opening.ToString("C")</div></div></div>
+    <div class="col-6 col-md"><div class="card shadow-sm card-body"><div class="text-muted small">Coming in</div><div class="fs-5 text-success">@r.MoneyIn.ToString("C")</div></div></div>
+    <div class="col-6 col-md"><div class="card shadow-sm card-body"><div class="text-muted small">Going out</div><div class="fs-5">@r.MoneyOut.ToString("C")</div></div></div>
+    <div class="col-6 col-md"><div class="card shadow-sm card-body"><div class="text-muted small">On @r.To.ToString("d MMM")</div><div class="fs-5">@r.Closing.ToString("C")</div></div></div>
+    <div class="col-12 col-md"><div class="card shadow-sm card-body"><div class="text-muted small">Lowest point</div>
+        <div class="fs-5 @(r.Lowest?.Balance < 0 ? "text-danger" : "")">@(r.Lowest is { } low ? $"{low.Balance:C} on {low.Date:d MMM}" : "-")</div></div></div>
+</div>
+
+@if (r.FirstShort is { } shortDay)
+{
+    <div class="alert alert-danger">Cash runs short on @shortDay.ToString("dddd d MMMM"). Move money in before then, or move a bill.</div>
+}
+
+<div class="row g-3">
+    <div class="col-lg-7">
+        <div class="card shadow-sm">
+            <table class="table table-sm mb-0 align-middle">
+                <thead class="table-light"><tr><th>Date</th><th>What</th><th class="text-end">Amount</th><th class="text-end">Cash after</th></tr></thead>
+                <tbody>
+                    <tr class="table-light"><td>@r.From.ToString("ddd d MMM")</td><td>Cash today</td><td></td><td class="text-end fw-semibold">@r.Opening.ToString("C")</td></tr>
+                    @if (r.Days.Count == 0)
+                    {
+                        <tr><td colspan="4" class="text-center text-muted p-3">Nothing coming in or going out yet. Add your pay and rent here, and your bills on the Bills page.</td></tr>
+                    }
+                    @foreach (var d in r.Days)
+                    {
+                        @for (var i = 0; i < d.Events.Count; i++)
+                        {
+                            var e = d.Events[i];
+                            var last = i == d.Events.Count - 1;
+                            <tr>
+                                <td class="text-nowrap">@(i == 0 ? d.Date.ToString("ddd d MMM") : "")</td>
+                                <td>@e.Name</td>
+                                <td class="text-end @(e.IsIncome ? "text-success" : "")">@e.Amount.ToString("C")</td>
+                                <td class="text-end @(last && d.Balance < 0 ? "text-danger fw-semibold" : "")">@(last ? d.Balance.ToString("C") : "")</td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <div class="col-lg-5">
+        <div class="card shadow-sm card-body mb-3">
+            <h2 class="h6">Money coming in</h2>
+            @if (Model.Income.Count == 0)
+            {
+                <p class="small text-muted">None yet. Add your net pay and any rent.</p>
+            }
+            else
+            {
+                <table class="table table-sm mb-2">
+                    @foreach (var i in Model.Income)
+                    {
+                        <tr>
+                            <td>@i.Name</td><td class="text-end">@i.Amount.ToString("C")</td><td>@PersonalBillRules.Label(i.Frequency)</td>
+                            <td class="text-end">
+                                @if (Model.CanEdit)
+                                {
+                                    <form method="post" asp-page-handler="DeleteIncome" asp-route-id="@i.BillId" class="d-inline">
+                                        <button type="submit" class="btn btn-sm btn-link text-danger p-0" aria-label="Delete @i.Name"><i class="bi bi-x-lg"></i></button>
+                                    </form>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </table>
+            }
+            @if (Model.CanEdit)
+            {
+                <form method="post" asp-page-handler="Income" class="row g-2">
+                    <div class="col-12"><label class="visually-hidden" for="name">Name</label><input id="name" name="name" class="form-control form-control-sm" maxlength="100" required placeholder="e.g. Net pay" /></div>
+                    <div class="col-4"><label class="visually-hidden" for="amount">Amount</label><input id="amount" name="amount" type="number" min="0.01" step="0.01" class="form-control form-control-sm" required placeholder="Amount" /></div>
+                    <div class="col-4">
+                        <label class="visually-hidden" for="frequency">How often</label>
+                        <select id="frequency" name="frequency" class="form-select form-select-sm">
+                            @foreach (var f in Enum.GetValues<BillFrequency>()) { <option value="@f" selected="@(f == BillFrequency.Weekly)">@PersonalBillRules.Label(f)</option> }
+                        </select>
+                    </div>
+                    <div class="col-4"><label class="visually-hidden" for="dueDate">Next date</label><input id="dueDate" name="dueDate" type="date" class="form-control form-control-sm" required /></div>
+                    <div class="col-12"><button type="submit" class="btn btn-sm btn-primary">Add money coming in</button></div>
+                </form>
+            }
+        </div>
+        <div class="card shadow-sm card-body">
+            <h2 class="h6">Accounts in "Cash today"</h2>
+            @if (Model.CanEdit)
+            {
+                <form method="post" asp-page-handler="Accounts">
+                    @foreach (var a in Model.AccountChoices)
+                    {
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" name="accountIds" value="@a.AccountId" id="acc@(a.AccountId)" checked="@Model.Chosen.Contains(a.AccountId)" />
+                            <label class="form-check-label" for="acc@(a.AccountId)">@a.DisplayName</label>
+                        </div>
+                    }
+                    <p class="small text-muted mt-2">Tick your everyday, bills, offset and savings accounts. Leave out company accounts. A credit card counts against you.</p>
+                    <button type="submit" class="btn btn-sm btn-outline-primary">Save accounts</button>
+                </form>
+            }
+            else
+            {
+                <p class="small text-muted mb-0">@Model.Chosen.Count account(s) chosen.</p>
+            }
+        </div>
+    </div>
+</div>
