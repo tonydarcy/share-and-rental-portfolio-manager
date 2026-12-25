@@ -357,7 +357,7 @@ public sealed partial class AgentTools
 
     private static async Task<object?> ListPortfolios(AgentCall c)
     {
-        var list = await c.Service<PortfolioService>().GetAccessibleAsync(c.Caller.UserId);
+        var list = AgentToolRunner.Reachable(c.Caller, await c.Service<PortfolioService>().GetAccessibleAsync(c.Caller.UserId));
         return list.Select(p => new
         {
             p.PortfolioId,

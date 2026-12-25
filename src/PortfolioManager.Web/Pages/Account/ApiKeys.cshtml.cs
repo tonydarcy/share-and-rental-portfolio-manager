@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using PortfolioManager.Core.Api;
+using PortfolioManager.Core.Portfolios;
 using PortfolioManager.Core.Security;
 using PortfolioManager.Web.Services;
 
@@ -11,13 +12,19 @@ namespace PortfolioManager.Web.Pages.Account;
 /// A key acts as this login, so it reaches the same portfolios with the same role; a read-only key only looks.
 /// </summary>
 [AllowViewOnly]
-public class ApiKeysModel(ApiKeyService keys, ApiAuditService audit, AccountSecurity security) : PageModel
+public class ApiKeysModel(ApiKeyService keys, ApiAuditService audit, AccountSecurity security, PortfolioService portfolios) : PageModel
 {
     [BindProperty]
     public string? Name { get; set; }
 
     [BindProperty]
     public bool ReadOnly { get; set; }
+
+    /// <summary>The one portfolio the key may open, or null for every portfolio the login can open.</summary>
+    [BindProperty]
+    public int? PortfolioId { get; set; }
+
+    public IReadOnlyList<PortfolioSummary> Portfolios { get; private set; } = [];
 
     public IReadOnlyList<ApiKeyInfo> Keys { get; private set; } = [];
     public IReadOnlyList<ApiAuditEntry> Activity { get; private set; } = [];
@@ -40,7 +47,14 @@ public class ApiKeysModel(ApiKeyService keys, ApiAuditService audit, AccountSecu
             return Page();
         }
 
-        var made = await keys.CreateAsync(CurrentPortfolio.UserId(User), Name!, ReadOnly);
+        if (PortfolioId is { } only && (await portfolios.GetAccessibleAsync(CurrentPortfolio.UserId(User))).All(p => p.PortfolioId != only))
+        {
+            ModelState.AddModelError(nameof(PortfolioId), "Pick one of your portfolios.");
+            await LoadAsync();
+            return Page();
+        }
+
+        var made = await keys.CreateAsync(CurrentPortfolio.UserId(User), Name!, ReadOnly, PortfolioId);
         if (!made.Result.Ok)
         {
             ModelState.AddModelError(nameof(Name), made.Result.Error!);
@@ -53,6 +67,7 @@ public class ApiKeysModel(ApiKeyService keys, ApiAuditService audit, AccountSecu
         NewKey = made.Key;
         Name = null;
         ReadOnly = false;
+        PortfolioId = null;
         await LoadAsync();
         return Page();
     }
@@ -69,6 +84,7 @@ public class ApiKeysModel(ApiKeyService keys, ApiAuditService audit, AccountSecu
     private async Task LoadAsync()
     {
         var userId = CurrentPortfolio.UserId(User);
+        Portfolios = await portfolios.GetAccessibleAsync(userId);
         try
         {
             Keys = await keys.GetKeysAsync(userId);

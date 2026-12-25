@@ -37,7 +37,30 @@ public sealed partial class AgentTools
                 .Int("number", "New account number")
                 .Int("parentAccountId", "New parent account, or 0 for top level").Build(),
             EditAccount),
+
+        new("get_account_balances", "Cash, card and loan balances",
+            "The balance of each cash (bank), credit card and loan account in the ledger as at a date (default today), with the date "
+            + "of its newest transaction. balance is debits less credits, so money owed (a card or loan) is negative. type is cash, card or loan.",
+            false, new ToolSchema().Portfolio().Date("asAt", "Balances at the end of this day (default today)").Build(),
+            AccountBalances),
     ];
+
+    private static async Task<object?> AccountBalances(AgentCall c)
+    {
+        var result = await c.Service<AccountBalanceService>().GetAsync(c.PortfolioId, AsAt(c));
+        return new
+        {
+            asAt = result.AsAt,
+            accounts = result.Accounts.Select(a => new
+            {
+                accountId = a.AccountId,
+                name = a.Name,
+                type = a.Type,
+                balance = a.Balance,
+                newestTransactionDate = a.NewestTransactionDate,
+            }),
+        };
+    }
 
     private static async Task<object?> ListChart(AgentCall c) =>
         (await c.Service<ChartOfAccountsService>().GetAccountsAsync(c.PortfolioId)).Select(a => new

@@ -19,6 +19,7 @@ public sealed class ApiKeyAuthenticationHandler(
     public const string KeyIdClaim = "pm_api_key_id";
     public const string KeyNameClaim = "pm_api_key_name";
     public const string ReadOnlyClaim = "pm_api_read_only";
+    public const string PortfolioClaim = "pm_api_portfolio";
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
@@ -59,14 +60,20 @@ public sealed class ApiKeyAuthenticationHandler(
         return string.IsNullOrWhiteSpace(apiKeyHeader) ? null : apiKeyHeader.Trim();
     }
 
-    public static IEnumerable<Claim> Claims(ApiCaller caller) =>
-    [
-        new(ClaimTypes.NameIdentifier, caller.UserId.ToString()),
-        new(ClaimTypes.Name, caller.Email),
-        new(KeyIdClaim, caller.ApiKeyId.ToString()),
-        new(KeyNameClaim, caller.KeyName),
-        new(ReadOnlyClaim, caller.ReadOnly ? "true" : "false"),
-    ];
+    public static IEnumerable<Claim> Claims(ApiCaller caller)
+    {
+        List<Claim> claims =
+        [
+            new(ClaimTypes.NameIdentifier, caller.UserId.ToString()),
+            new(ClaimTypes.Name, caller.Email),
+            new(KeyIdClaim, caller.ApiKeyId.ToString()),
+            new(KeyNameClaim, caller.KeyName),
+            new(ReadOnlyClaim, caller.ReadOnly ? "true" : "false"),
+        ];
+        if (caller.PortfolioId is { } p)
+            claims.Add(new(PortfolioClaim, p.ToString()));
+        return claims;
+    }
 
     /// <summary>The key's details back from a signed-in API request.</summary>
     public static ApiCaller Caller(ClaimsPrincipal user) => new(
@@ -74,7 +81,8 @@ public sealed class ApiKeyAuthenticationHandler(
         int.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!),
         user.FindFirstValue(KeyNameClaim) ?? "",
         user.FindFirstValue(ReadOnlyClaim) == "true",
-        user.FindFirstValue(ClaimTypes.Name) ?? "");
+        user.FindFirstValue(ClaimTypes.Name) ?? "",
+        int.TryParse(user.FindFirstValue(PortfolioClaim), out var p) ? p : null);
 }
 
 /// <summary>The body of an API error. Fields lists what was wrong with each input, when known.</summary>

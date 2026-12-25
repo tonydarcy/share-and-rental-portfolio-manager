@@ -786,6 +786,9 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
 - `2026-12-25-05-bank-rule-conditions.sql`: bank rules can be limited to one bank account and can record a rental entry for a
   property; the Unallocated list shows each line's bank account, and a bank feed sync applies rules to its new lines only. Run after `-04`.
 - `2026-12-25-06-money-accounts-and-gaps.sql`: bills every so many months (e.g. every 2 years), and the cash calendar by account with transfers between accounts.
+- `2026-12-25-11-portfolio-api-keys.sql`: API keys limited to one portfolio. Adds `tblApiKeys.iPortfolioID`;
+  `uspAddApiKey` takes `@iPortfolioId`, and `uspGetApiKeys` and `uspFindApiKey` return it. Existing keys still reach
+  every portfolio their login can open.
 - `2026-12-25-10-price-update-runs.sql`: adds `tblPriceUpdateRuns`, where the daily price updater saves each run. The
   site admin sees the last runs on Import > Prices and a dashboard warning when it stops, and gets an email when email is
   set up. Until it is run, the updater logs a warning and carries on.
@@ -802,7 +805,9 @@ one on the API keys page and send it as `Authorization: Bearer pm_...` (or `X-Ap
 one by OAuth (below). A key acts as the
 login that made it: it reaches the same portfolios (`uspGetAccessiblePortfolios`) with the same role, so on a Read only
 portfolio it can only look. A key marked read only can never change anything (except turning alerts on or off for its own login's phones), and the MCP server doesn't even list
-the tools that change things. Revoking a key stops it at once. Each address may make 120 API or MCP requests a minute.
+the tools that change things. A key can also be limited to one portfolio ("Portfolios it can open" on the API keys
+page): every other portfolio answers 404, `list_portfolios` shows only that one, and it can't use phone alerts, the
+practice rules library or merchant history from other portfolios. Revoking a key stops it at once. Each address may make 120 API or MCP requests a minute.
 
 **Change log.** Every call that changes something, done or refused, is written to `tblApiAuditLog` with the key, the
 portfolio, the tool, what was sent and the result. It shows on the API keys page.
@@ -818,6 +823,7 @@ portfolio, the tool, what was sent and the result. It shows on the API keys page
 | `list_payouts`, `add_payout`, `delete_payout` | `GET /payouts?from=&to=&stockCode=&limit=`, `POST /payouts`, `DELETE /payouts/{payoutId}` | add, delete |
 | `list_cash_transactions`, `add_cash_transaction` | `GET /cash?account=&limit=`, `POST /cash` | add |
 | `list_bank_accounts`, `list_ledger_accounts`, `list_tax_codes` | `GET /bank-accounts`, `/ledger-accounts`, `/tax-codes` | |
+| `get_account_balances` | `GET /balances?asAt=` (also at `GET /api/portfolios/{portfolioId}/balances`) | |
 | `list_chart_of_accounts`, `create_ledger_account`, `edit_ledger_account` | `GET /chart-of-accounts`, `POST /chart-of-accounts`, `PATCH /chart-of-accounts/{accountId}` | create, edit |
 | `import_bank_transactions` | `POST /bank-imports` | yes |
 | `list_unallocated`, `find_bank_transaction_matches` | `GET /unallocated`, `GET /unallocated/{lineId}/matches` | |

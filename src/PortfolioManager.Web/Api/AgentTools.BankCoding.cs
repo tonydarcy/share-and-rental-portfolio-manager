@@ -478,7 +478,7 @@ public sealed partial class AgentTools
         var query = new MerchantHistoryQuery(
             kw,
             c.String("direction") ?? RuleDirection.Any,
-            c.Bool("allAccessiblePortfolios", true),
+            c.Bool("allAccessiblePortfolios", true) && c.Caller.PortfolioId is null, // a one-portfolio key never searches the others
             c.Int("yearsBack") ?? 5,
             c.Int("limit") ?? 8);
         return await c.Service<MerchantHistoryService>().LookupAsync(c.PortfolioId, c.Caller.UserId, query);
