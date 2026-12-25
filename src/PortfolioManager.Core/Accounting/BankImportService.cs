@@ -16,8 +16,12 @@ public sealed record ImportBatch(string BatchId, DateTime? ImportedOn, int Trans
     public int Percent => Transactions == 0 ? 0 : (int)Math.Round(100m * Allocated / Transactions);
 }
 
-/// <summary>An imported line still sitting in Bank Import Suspense. Amount is positive for a deposit.</summary>
-public sealed record UnallocatedLine(int LineId, DateOnly Date, string Description, decimal Amount)
+/// <summary>
+/// An imported line still sitting in Bank Import Suspense. Amount is positive for a deposit. BankAccountId/Name are the
+/// ledger bank account the line was imported into and BatchId its import batch (null before 2026-12-25-05-bank-rule-conditions.sql).
+/// </summary>
+public sealed record UnallocatedLine(int LineId, DateOnly Date, string Description, decimal Amount,
+    int? BankAccountId = null, string? BankAccountName = null, string? BatchId = null)
 {
     public bool IsDeposit => Amount > 0;
 }
@@ -28,7 +32,7 @@ public sealed record MatchCandidate(int Id, DateOnly Date, string Description, d
 public sealed record ImportResult(int Imported, string BatchId);
 
 /// <summary>The outcome of an allocation: null when it worked, otherwise why not.</summary>
-public sealed record AllocationResult(string? Error, int? JournalId = null, string? BatchKey = null)
+public sealed record AllocationResult(string? Error, int? JournalId = null, string? BatchKey = null, int? PayoutId = null)
 {
     public bool Ok => Error is null;
     public static readonly AllocationResult Success = new((string?)null);
@@ -166,7 +170,10 @@ public sealed class BankImportService(IDbConnectionFactory db, ChartOfAccountsSe
                 Db.Int(r, "iJournalLineID") ?? 0,
                 Db.Date(r, "dtmTransactionDate") ?? default,
                 Db.Str(r, "strDescription"),
-                Db.Dec(r, "Amount") ?? 0))
+                Db.Dec(r, "Amount") ?? 0,
+                Db.Int(r, "iBankAccountID"),
+                Db.Str(r, "strBankAccountName") is { Length: > 0 } bank ? bank : null,
+                Db.Str(r, "strBatchID") is { Length: > 0 } batch ? batch : null))
             .Where(l => l.LineId > 0)
             .ToList();
 
@@ -482,7 +489,7 @@ public sealed class BankImportService(IDbConnectionFactory db, ChartOfAccountsSe
             throw new InvalidOperationException($"The new rental entry couldn't be matched ({result.Error}); nothing was saved.");
 
         await tx.CommitAsync();
-        return result;
+        return result with { PayoutId = payoutId };
     }
 
     /// <summary>Why a rental entry's net can't settle a bank line, or null when it can (a deposit is income less expenses; a withdrawal the reverse).</summary>

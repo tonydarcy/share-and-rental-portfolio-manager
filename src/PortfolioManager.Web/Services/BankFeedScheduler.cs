@@ -49,7 +49,7 @@ public sealed class BankFeedScheduler(IServiceScopeFactory scopes, ILogger<BankF
             var feeds = scope.ServiceProvider.GetRequiredService<BankFeedService>();
             try
             {
-                var result = await feeds.SyncAsync(portfolioId, ct);
+                var result = BankFeedLog.Write(logger, portfolioId, await feeds.SyncAsync(portfolioId, ct));
                 logger.LogInformation("Daily bank feed for portfolio {PortfolioId}: {Summary}", portfolioId, result.Summary);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)

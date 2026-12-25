@@ -65,14 +65,20 @@ public sealed partial class AgentTools
             PreviewAllocationRules),
 
         new("save_allocation_rule", "Add or change an allocation rule",
-            "Adds or updates a portfolio (or shared practice) bank allocation rule with multi-word include (AND), exclusion (NOT) words, direction, optional amount range, tax code and active flag.",
+            "Adds or updates a portfolio (or shared practice) bank allocation rule with multi-word include (AND), exclusion (NOT) words, direction, optional amount range, tax code and active flag. "
+            + "A portfolio rule can be limited to one bank account (bankAccountId), and can record a rental entry for a property instead of allocating to an account "
+            + "(propertyCode plus rentalAmount, e.g. InterestOnLoans or RentalIncome); the whole line goes to that one amount, through the same path as "
+            + "allocate_bank_transaction_to_property, and the direction follows the amount (income for deposits, expenses for withdrawals).",
             true, new ToolSchema().Portfolio()
                 .Int("ruleId", "Existing rule to change (omit to add a new rule)")
                 .String("contains", "Primary phrase to look for", required: true)
                 .String("containsAll", "Additional required words/phrases, comma-separated (up to 4 more)")
                 .String("notContains", "Excluded words/phrases, comma-separated (up to 5)")
                 .String("direction", "Any, Deposit or Withdrawal (default Any)", choices: ["Any", "Deposit", "Withdrawal"])
-                .Int("accountId", "Target ledger account, from list_ledger_accounts", required: true)
+                .Int("accountId", "Target ledger account, from list_ledger_accounts (not needed with propertyCode)")
+                .Int("bankAccountId", "Only lines imported into this bank account (its ledger account id, from list_unallocated or get_bank_feed)")
+                .String("propertyCode", "Record a rental entry for the property with this payout code, from list_rental_properties")
+                .String("rentalAmount", "With propertyCode: which rental amount the line goes to, as named in allocate_bank_transaction_to_property's amounts")
                 .Int("taxCodeId", "Optional tax code, from list_tax_codes")
                 .String("description", "Optional description override on allocations")
                 .Number("amountMin", "Optional minimum absolute amount")
@@ -96,7 +102,7 @@ public sealed partial class AgentTools
                     .Int("accountId", "Target ledger account, from list_ledger_accounts", required: true)
                     .Int("taxCodeId", "Optional tax code, from list_tax_codes")
                     .String("description", "Optional description override")
-                    .Number("tax", "Optional explicit tax amount in cents"), required: true).Build(),
+                    .Number("tax", "Optional tax in the amount, in dollars, when it isn't the code's rate (as allocate_bank_transaction)"), required: true).Build(),
             AllocateBankBulk),
 
         new("add_trade_from_bank_transaction", "Record a share trade from a bank transaction",
@@ -173,6 +179,9 @@ public sealed partial class AgentTools
                 r.AmountMin,
                 r.AmountMax,
                 r.Description,
+                r.BankAccountId,
+                r.PropertyCode,
+                RentalAmount = r.RentalField is { } rf && RentalRule.Field(rf) is { } field ? PortfolioManager.Core.Payouts.RentalPayoutInput.Key(field) : null,
                 r.HitCount,
                 r.LastUsed,
                 ProblemLevel = d?.Level ?? 0,
@@ -233,7 +242,9 @@ public sealed partial class AgentTools
     private static async Task<object?> SaveAllocationRule(AgentCall c)
     {
         var isPractice = c.Bool("isPractice", false);
-        var accountId = c.RequiredInt("accountId");
+        var accountId = c.Int("accountId") ?? (string.IsNullOrWhiteSpace(c.String("propertyCode"))
+            ? throw new AgentToolException(400, "accountId is required (or propertyCode and rentalAmount for a property rule).")
+            : 0);
         var input = new AllocationRuleInput
         {
             RuleId = c.Int("ruleId"),
@@ -249,6 +260,9 @@ public sealed partial class AgentTools
             SortOrder = c.Int("sortOrder"),
             IsActive = c.Bool("isActive", true),
             IsPractice = isPractice,
+            BankAccountId = c.Int("bankAccountId"),
+            PropertyCode = c.String("propertyCode"),
+            RentalField = c.String("rentalAmount"),
         };
 
         var svc = c.Service<AllocationRuleService>();

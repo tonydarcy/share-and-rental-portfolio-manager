@@ -15,6 +15,15 @@ public sealed record RedbarkTransaction(string Id, DateOnly Date, string Descrip
     public BankTransaction ToBankTransaction() => new(Date, Description, Amount);
 }
 
+/// <summary>Redbark's banking accounts, and the accounts left out because their category isn't banking.</summary>
+public sealed record RedbarkAccountList(IReadOnlyList<RedbarkAccount> Banking, IReadOnlyList<RedbarkAccount> Skipped)
+{
+    /// <summary>A sentence naming the accounts left out, or null when none were.</summary>
+    public string? SkippedNote => Skipped.Count == 0 ? null
+        : "Left out because Redbark doesn't class them as bank accounts: "
+          + string.Join("; ", Skipped.Select(a => $"{a.Name} ({a.Category})")) + ".";
+}
+
 public sealed class RedbarkApiException(string message, HttpStatusCode? status = null) : Exception(message)
 {
     public HttpStatusCode? Status { get; } = status;
@@ -33,19 +42,23 @@ public sealed class RedbarkApiClient(HttpClient http)
 
     private const int MaxPages = 200;
 
-    /// <summary>Every banking account in every connection (brokerage and document accounts are left out).</summary>
-    public async Task<IReadOnlyList<RedbarkAccount>> GetBankAccountsAsync(string apiKey, CancellationToken ct = default)
+    /// <summary>
+    /// Every banking account in every connection, and the accounts left out (brokerage, documents or any other category)
+    /// so the user can be told about them rather than wondering where an account went.
+    /// </summary>
+    public async Task<RedbarkAccountList> GetBankAccountsAsync(string apiKey, CancellationToken ct = default)
     {
         var accounts = new List<RedbarkAccount>();
+        var skipped = new List<RedbarkAccount>();
         foreach (var connection in await GetListAsync(apiKey, "v2/connections?limit=100", ct))
         {
             if (Str(connection, "id") is not { Length: > 0 } connectionId)
                 continue;
             foreach (var a in await GetListAsync(apiKey, $"v2/accounts?connection={Uri.EscapeDataString(connectionId)}&limit=100", ct))
-                if (ReadAccount(a) is { Category: "banking" } account)
-                    accounts.Add(account);
+                if (ReadAccount(a) is { } account)
+                    (account.Category == "banking" ? accounts : skipped).Add(account);
         }
-        return accounts;
+        return new RedbarkAccountList(accounts, skipped);
     }
 
     /// <summary>Transactions in one account between the dates (inclusive), oldest first. Pending ones are included but marked.</summary>
@@ -154,8 +167,24 @@ public sealed class RedbarkApiClient(HttpClient http)
             amount = -amount;
 
         var description = new[] { Str(t, "description"), Str(t, "merchant_name"), Str(t, "payee"), Str(t, "payer"), Str(t, "reference") }
-            .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s))?.Trim() ?? "Bank transaction";
+            .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)) is { } text ? Decode(text) : "Bank transaction";
         return new RedbarkTransaction(id, date, description, amount, currency, Str(t, "status") != "pending");
+    }
+
+    /// <summary>
+    /// Banks sometimes send HTML codes in descriptions, even doubled ("&amp;amp;"); decoded until nothing changes (at most 3 times),
+    /// with runs of spaces closed up.
+    /// </summary>
+    public static string Decode(string text)
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            var next = WebUtility.HtmlDecode(text);
+            if (next == text)
+                break;
+            text = next;
+        }
+        return System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ").Trim();
     }
 
     /// <summary>Digits after the point in the currency's minor unit (ISO 4217); 2 for nearly all.</summary>

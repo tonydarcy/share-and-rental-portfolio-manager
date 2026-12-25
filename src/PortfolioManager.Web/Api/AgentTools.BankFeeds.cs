@@ -1,3 +1,4 @@
+using PortfolioManager.Web.Services;
 using PortfolioManager.Core.BankFeeds;
 
 namespace PortfolioManager.Web.Api;
@@ -13,9 +14,10 @@ public sealed partial class AgentTools
         new("get_bank_feed", "Show the bank feed setup",
             "The portfolio's Redbark bank feed: whether it's connected (and which key, by its last four characters), the daily "
             + "and allocation-rule settings, the last run, each Redbark account with the ledger account it feeds, its start date "
-            + "and newest imported date, and the ledger accounts a feed can go into (bankAccounts), grouped cash accounts first, "
-            + "then credit cards, then loans, then others. Start here when helping someone set up bank feeds.",
-            false, new ToolSchema().Portfolio().Build(),
+            + "and newest imported date, and the ledger accounts a feed can go into (bankAccounts): cash accounts, credit cards and "
+            + "loans (set allAccounts to also list every other ledger account). Start here when helping someone set up bank feeds.",
+            false, new ToolSchema().Portfolio()
+                .Bool("allAccounts", "Also list every other ledger account a feed could go into (default false; the list is long)").Build(),
             GetBankFeed),
 
         new("connect_bank_feed", "Connect a Redbark bank feed",
@@ -73,6 +75,8 @@ public sealed partial class AgentTools
         var connection = await feeds.GetConnectionAsync(c.PortfolioId);
         var targets = await feeds.GetTargetsAsync(c.PortfolioId);
         var names = targets.ToDictionary(t => t.AccountId, t => t.DisplayName);
+        var feedAccounts = await feeds.GetAccountsAsync(c.PortfolioId);
+        var linkedIds = feedAccounts.Where(a => a.AccountId is not null).Select(a => a.AccountId!.Value).ToHashSet();
         return new
         {
             Connected = connection is not null,
@@ -82,7 +86,7 @@ public sealed partial class AgentTools
             ApplyRules = connection?.ApplyRules,
             LastRun = connection?.LastChecked,
             connection?.LastResult,
-            FeedAccounts = (await feeds.GetAccountsAsync(c.PortfolioId)).Select(a => new
+            FeedAccounts = feedAccounts.Select(a => new
             {
                 ExternalAccountId = a.ExternalId,
                 a.Name,
@@ -92,7 +96,9 @@ public sealed partial class AgentTools
                 StartDate = a.ImportFrom,
                 NewestImported = a.LastTransaction,
             }),
-            BankAccounts = targets.Select(t => new { BankAccountId = t.AccountId, Name = t.DisplayName, Group = t.KindLabel }),
+            BankAccounts = targets.Where(t => t.Kind != FeedTargetKind.Other || c.Bool("allAccounts", false) || linkedIds.Contains(t.AccountId))
+                .Select(t => new { BankAccountId = t.AccountId, Name = t.DisplayName, Group = t.KindLabel }),
+            OtherAccountsLeftOut = c.Bool("allAccounts", false) ? 0 : targets.Count(t => t.Kind == FeedTargetKind.Other && !linkedIds.Contains(t.AccountId)),
             Setup = connection is null
                 ? "Not connected. The person signs up at redbark.com (Developer plan or higher), connects their bank there, makes an API key, then connect_bank_feed."
                 : null,
@@ -110,7 +116,8 @@ public sealed partial class AgentTools
             Message = found.Count == 0
                 ? "Key saved, but Redbark has no bank accounts for it yet. Connect the bank in Redbark, then refresh_bank_feed_accounts."
                 : $"Key saved. Redbark has {found.Count} bank account{(found.Count == 1 ? "" : "s")}; link each with link_bank_feed_account.",
-            FeedAccounts = found.Select(a => new { ExternalAccountId = a.ExternalId, a.Name, a.Currency, BankAccountId = a.AccountId }),
+            LeftOut = found.SkippedNote,
+            FeedAccounts = found.Accounts.Select(a => new { ExternalAccountId = a.ExternalId, a.Name, a.Currency, BankAccountId = a.AccountId }),
         };
     });
 
@@ -120,7 +127,8 @@ public sealed partial class AgentTools
         return new
         {
             Message = $"Redbark has {found.Count} bank account{(found.Count == 1 ? "" : "s")}.",
-            FeedAccounts = found.Select(a => new { ExternalAccountId = a.ExternalId, a.Name, a.Currency, BankAccountId = a.AccountId }),
+            LeftOut = found.SkippedNote,
+            FeedAccounts = found.Accounts.Select(a => new { ExternalAccountId = a.ExternalId, a.Name, a.Currency, BankAccountId = a.AccountId }),
         };
     });
 
@@ -163,8 +171,13 @@ public sealed partial class AgentTools
 
     private static async Task<object?> SyncBankFeed(AgentCall c) => await Feed(c, async feeds =>
     {
-        var result = await feeds.SyncAsync(c.PortfolioId, c.Date("since"), c.String("externalAccountId"));
-        return new { Message = result.Summary, result.Imported, result.Allocated, SkippedAlreadyInLedger = result.AlreadyInLedger, result.Notes };
+        var result = BankFeedLog.Write(c.Service<ILogger<BankFeedService>>(), c.PortfolioId,
+            await feeds.SyncAsync(c.PortfolioId, c.Date("since"), c.String("externalAccountId")));
+        return new
+        {
+            Message = result.Summary, result.Imported, result.Allocated, SkippedAlreadyInLedger = result.AlreadyInLedger, result.Notes,
+            FailedAccounts = result.Failed.Select(f => new { f.Account, f.Reason, f.Reference }),
+        };
     });
 
     private static async Task<object?> DisconnectBankFeed(AgentCall c) => await Feed(c, async feeds =>

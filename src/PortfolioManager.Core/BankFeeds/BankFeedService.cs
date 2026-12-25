@@ -20,13 +20,43 @@ public sealed record BankFeedAccount(string ExternalId, string Name, string? Cur
 
 public sealed record BankFeedLink(string ExternalId, int? AccountId, DateOnly? ImportFrom);
 
-public sealed record BankFeedResult(int Imported, int Allocated, IReadOnlyList<string> Notes, int AlreadyInLedger = 0)
+public sealed record BankFeedResult(int Imported, int Allocated, IReadOnlyList<string> Notes, int AlreadyInLedger = 0,
+    IReadOnlyList<BankFeedFailure>? Failures = null)
 {
+    public IReadOnlyList<BankFeedFailure> Failed => Failures ?? [];
+
     public string Summary =>
         (Imported == 0 ? "No new transactions." : $"Imported {Imported} new transaction{(Imported == 1 ? "" : "s")}" +
             (Allocated > 0 ? $", {Allocated} allocated by your rules." : "."))
         + (AlreadyInLedger > 0 ? $" Skipped {AlreadyInLedger} already in your ledger from a statement import." : "")
-        + (Notes.Count > 0 ? " " + string.Join(" ", Notes) : "");
+        + (Notes.Count > 0 ? " " + string.Join(" ", Notes) : "")
+        + string.Concat(Failed.Select(f => " " + f.Sentence));
+}
+
+/// <summary>
+/// One account that couldn't be synced. Reference is a short code that is also written to the site's error log with the
+/// details (the exception itself is kept for that log, not shown).
+/// </summary>
+public sealed record BankFeedFailure(string Account, string Reason, string Reference, Exception? Error = null)
+{
+    public string Sentence => $"{Account}: not synced, {Reason} (reference {Reference}). Other accounts carried on.";
+
+    public static string NewReference() => Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+
+    /// <summary>A reason safe to show: Redbark's own message, or a plain one for anything else.</summary>
+    public static string ReasonFor(Exception ex) => ex switch
+    {
+        RedbarkApiException r => r.Message.TrimEnd('.'),
+        HttpRequestException => "Redbark couldn't be reached",
+        TaskCanceledException => "Redbark took too long to answer",
+        _ => "something went wrong on this site",
+    };
+}
+
+/// <summary>Redbark's bank accounts as saved here, and a note on any accounts it has that were left out.</summary>
+public sealed record BankFeedAccountsFound(IReadOnlyList<BankFeedAccount> Accounts, string? SkippedNote)
+{
+    public int Count => Accounts.Count;
 }
 
 /// <summary>
@@ -55,7 +85,7 @@ public sealed class BankFeedService(IDbConnectionFactory db, RedbarkApiClient ap
     }
 
     /// <summary>Checks the key with Redbark, saves it encrypted and loads the accounts. Throws RedbarkApiException if Redbark refuses it.</summary>
-    public async Task<IReadOnlyList<BankFeedAccount>> ConnectAsync(int portfolioId, string apiKey, CancellationToken ct = default)
+    public async Task<BankFeedAccountsFound> ConnectAsync(int portfolioId, string apiKey, CancellationToken ct = default)
     {
         apiKey = apiKey.Trim();
         var found = await api.GetBankAccountsAsync(apiKey, ct);
@@ -69,16 +99,17 @@ public sealed class BankFeedService(IDbConnectionFactory db, RedbarkApiClient ap
                     INSERT INTO tblBankFeedConnection (iUserId, strApiKeyProtected, strApiKeyHint) VALUES (@portfolioId, @key, @hint)
                 """, new { portfolioId, key = protector.Protect(apiKey), hint = KeyHint(apiKey) });
         }
-        await SaveFoundAsync(portfolioId, found);
-        return await GetAccountsAsync(portfolioId);
+        await SaveFoundAsync(portfolioId, found.Banking);
+        return new BankFeedAccountsFound(await GetAccountsAsync(portfolioId), found.SkippedNote);
     }
 
     /// <summary>Asks Redbark again for the accounts, e.g. after linking another bank there.</summary>
-    public async Task<IReadOnlyList<BankFeedAccount>> RefreshAccountsAsync(int portfolioId, CancellationToken ct = default)
+    public async Task<BankFeedAccountsFound> RefreshAccountsAsync(int portfolioId, CancellationToken ct = default)
     {
         var key = await GetKeyAsync(portfolioId);
-        await SaveFoundAsync(portfolioId, await api.GetBankAccountsAsync(key, ct));
-        return await GetAccountsAsync(portfolioId);
+        var found = await api.GetBankAccountsAsync(key, ct);
+        await SaveFoundAsync(portfolioId, found.Banking);
+        return new BankFeedAccountsFound(await GetAccountsAsync(portfolioId), found.SkippedNote);
     }
 
     public async Task DisconnectAsync(int portfolioId)
@@ -238,7 +269,30 @@ public sealed class BankFeedService(IDbConnectionFactory db, RedbarkApiClient ap
                 """, new { portfolioId });
         }
 
+        var failures = new List<BankFeedFailure>();
+        var batches = new List<string>();
         foreach (var account in linked)
+        {
+            try
+            {
+                imported += await SyncAccountAsync(account);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (LockedPeriodService.IsLockError(ex))
+            {
+                notes.Add($"{account.Name}: some transactions fall in a locked period, so none were imported. Move the start date or unlock the period.");
+            }
+            catch (Exception ex)
+            {
+                // One account's problem doesn't stop the others; each account's import is its own transaction
+                failures.Add(new BankFeedFailure(account.Name, BankFeedFailure.ReasonFor(ex), BankFeedFailure.NewReference(), ex));
+            }
+        }
+
+        async Task<int> SyncAccountAsync(BankFeedAccount account)
         {
             var importFrom = account.ImportFrom ?? await DefaultStartAsync(portfolioId, account.AccountId!.Value);
             if (since is { } back && back < importFrom)
@@ -272,13 +326,13 @@ public sealed class BankFeedService(IDbConnectionFactory db, RedbarkApiClient ap
             if (foreign > 0)
                 notes.Add($"{account.Name}: {foreign} foreign-currency transaction{(foreign == 1 ? " was" : "s were")} left out; enter {(foreign == 1 ? "it" : "them")} by hand.");
             if (fresh.Count == 0)
-                continue;
+                return 0;
 
-            try
             {
                 await imports.ImportAsync(portfolioId, account.AccountId!.Value, fresh.Select(t => t.ToBankTransaction()).ToList(),
                     async (c, tx, batchId) =>
                     {
+                        batches.Add(batchId);
                         foreach (var t in fresh)
                             await c.ExecuteAsync("""
                                 INSERT INTO tblBankFeedTransaction (iUserId, strExternalId, strExternalAccountId, dtmDate, strBatchID)
@@ -290,19 +344,26 @@ public sealed class BankFeedService(IDbConnectionFactory db, RedbarkApiClient ap
                               AND (dtmLastTransaction IS NULL OR dtmLastTransaction < @last)
                             """, new { portfolioId, account.ExternalId, last = fresh.Max(t => t.Date).ToDateTime(TimeOnly.MinValue) }, tx);
                     });
-                imported += fresh.Count;
-            }
-            catch (Exception ex) when (LockedPeriodService.IsLockError(ex))
-            {
-                notes.Add($"{account.Name}: some transactions fall in a locked period, so none were imported. Move the start date or unlock the period.");
+                return fresh.Count;
             }
         }
 
         var allocated = 0;
         if (imported > 0 && connection.ApplyRules)
-            allocated = (await rules.ApplyAsync(portfolioId)).Allocated;
+        {
+            try
+            {
+                // Only this sync's new lines: lines left uncoded on purpose stay uncoded
+                allocated = (await rules.ApplyAsync(portfolioId, source: "BankFeed", onlyBatches: batches)).Allocated;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                failures.Add(new BankFeedFailure("Rules", "the new transactions were imported but your rules couldn't be applied; apply them from the Rules page",
+                    BankFeedFailure.NewReference(), ex));
+            }
+        }
 
-        var result = new BankFeedResult(imported, allocated, notes, skipped);
+        var result = new BankFeedResult(imported, allocated, notes, skipped, failures);
         await RecordAsync(portfolioId, result.Summary);
         return result;
     }

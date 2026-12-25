@@ -1,0 +1,37 @@
+@page
+@model HealthCheckModel
+@{
+    ViewData["Title"] = "Health check";
+}
+
+<div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom">
+    <h1 class="h2 mb-0">Health check</h1>
+</div>
+
+@if (Model.Portfolio is null)
+{
+    <div class="alert alert-info">You don't have access to any portfolios yet.</div>
+    return;
+}
+
+<p class="text-muted">
+    Things that can make the books look complete when they aren't: rental schedules that disagree with linked loans, weeks
+    rented not entered, loans with nothing recorded, bank lines left uncoded and bank feeds that didn't sync. It doesn't
+    check everything, so still review the reports before lodging.
+</p>
+
+@if (Model.Issues.Count == 0)
+{
+    <div class="alert alert-success">Nothing found.</div>
+}
+else
+{
+    <div class="list-group">
+        @foreach (var i in Model.Issues)
+        {
+            <a href="@i.Link" class="list-group-item list-group-item-action">
+                <span class="badge @(i.Serious ? "text-bg-warning" : "text-bg-secondary") me-2">@i.Area</span>@i.Message
+            </a>
+        }
+    </div>
+}

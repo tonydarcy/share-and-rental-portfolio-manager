@@ -778,6 +778,8 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
   `uspSavePersonalBill` accepts frequency `Once`; adds `tblSavingsGoals` (`uspSaveSavingsGoal`, `uspDeleteSavingsGoal`),
   `tblNetWorthSnapshots` and `tblNetWorthLines` (`uspSaveNetWorthSnapshot` replaces a date's snapshot from XML lines,
   `uspDeleteNetWorthSnapshot`), and has `uspGetMenuUsage` also count goals and snapshots for `HasMoney`. Run after `-03`.
+- `2026-12-25-05-bank-rule-conditions.sql`: bank rules can be limited to one bank account and can record a rental entry for a
+  property; the Unallocated list shows each line's bank account, and a bank feed sync applies rules to its new lines only. Run after `-04`.
 - `2026-12-25-10-price-update-runs.sql`: adds `tblPriceUpdateRuns`, where the daily price updater saves each run. The
   site admin sees the last runs on Import > Prices and a dashboard warning when it stops, and gets an email when email is
   set up. Until it is run, the updater logs a warning and carries on.

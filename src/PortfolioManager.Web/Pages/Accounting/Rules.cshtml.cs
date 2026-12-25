@@ -19,7 +19,8 @@ public class RulesModel(
     SalesTaxService salesTax,
     BankUndoService undo,
     GlobalRuleSyncService sync,
-    MerchantHistoryService merchantHistory) : PageModel
+    MerchantHistoryService merchantHistory,
+    PortfolioManager.Core.TaxWork.RentalService rentals) : PageModel
 {
     [BindProperty(SupportsGet = true)] public int? Id { get; set; }
     [BindProperty(SupportsGet = true)] public bool Practice { get; set; }
@@ -48,6 +49,9 @@ public class RulesModel(
     public IReadOnlyDictionary<(bool IsPractice, int RuleId), RuleDiagnostic> Diagnostics { get; private set; }
         = new Dictionary<(bool, int), RuleDiagnostic>();
     public IReadOnlyList<AccountChoice> Accounts { get; private set; } = [];
+
+    /// <summary>Rental properties with a code, for property rules.</summary>
+    public IReadOnlyList<PortfolioManager.Core.TaxWork.RentalProperty> Properties { get; private set; } = [];
     public IReadOnlyList<TaxCode> TaxCodes { get; private set; } = [];
     public IReadOnlyList<PracticeRuleAccountMap> AccountMaps { get; private set; } = [];
     public RuleSyncPreview? SyncPreview { get; private set; }
@@ -85,6 +89,9 @@ public class RulesModel(
                 SupplierAbn = rule.SupplierAbn,
                 PersonalUsePct = rule.PersonalUsePct,
                 RuleUid = rule.RuleUid,
+                BankAccountId = rule.BankAccountId,
+                PropertyCode = rule.PropertyCode,
+                RentalField = rule.RentalField,
             };
         }
         else if (!string.IsNullOrWhiteSpace(contains))
@@ -324,6 +331,7 @@ public class RulesModel(
         Accounts = (await chart.GetJournalAccountsAsync(Portfolio.PortfolioId))
             .Where(a => !a.DisplayName.Contains(BankImportService.SuspenseAccountName))
             .ToList();
+        Properties = (await rentals.GetPropertiesAsync(Portfolio.PortfolioId)).Where(p => !string.IsNullOrWhiteSpace(p.PayoutCode)).ToList();
         if (await salesTax.GetSetupAsync(Portfolio.PortfolioId) is { } setup)
         {
             TaxName = setup.TaxName;

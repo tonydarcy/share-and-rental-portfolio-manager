@@ -64,8 +64,11 @@ public sealed class AgentToolRunner(AgentTools tools, PortfolioService portfolio
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "API tool {Tool} failed for key {KeyId}, portfolio {PortfolioId}", tool.Name, caller.ApiKeyId, portfolioId);
-            const string message = "Something went wrong and nothing was saved. Try again, or do it on the web site.";
+            var reference = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+            logger.LogError(ex, "API tool {Tool} failed for key {KeyId}, portfolio {PortfolioId}, reference {Reference}", tool.Name, caller.ApiKeyId, portfolioId, reference);
+            var message = tool.Writes
+                ? $"Something went wrong (reference {reference}). Part of it may already be saved, so check before trying again, or do it on the web site."
+                : $"Something went wrong (reference {reference}). Try again, or look on the web site.";
             await LogAsync(tool, caller, portfolioId, args, false, message);
             return Fail(500, message);
         }

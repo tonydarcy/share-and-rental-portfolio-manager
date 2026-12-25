@@ -109,14 +109,19 @@ public sealed class BankUndoService(IDbConnectionFactory db)
         }
     }
 
-    public async Task AddAllocationItemAsync(int batchId, int portfolioId, int suspenseLineId, int allocationJournalId, string? description = null)
+    /// <summary>
+    /// Records one allocation in a batch. <paramref name="rentalPayoutId"/> is the rental entry a property rule made for the
+    /// line: undoing the batch deletes it too, so the property's schedule doesn't keep an entry for a line that's uncoded again.
+    /// </summary>
+    public async Task AddAllocationItemAsync(int batchId, int portfolioId, int suspenseLineId, int allocationJournalId, string? description = null,
+        int? rentalPayoutId = null)
     {
         if (batchId <= 0 || allocationJournalId <= 0)
             return;
         await using var con = db.Create();
         try
         {
-            var newJson = JsonSerializer.Serialize(new { suspenseLineId, allocationJournalId, description });
+            var newJson = JsonSerializer.Serialize(new { suspenseLineId, allocationJournalId, description, rentalPayoutId });
             await con.ExecuteAsync("uspAddBankUndoItem", new
             {
                 iBatchID = batchId,
@@ -246,6 +251,13 @@ public sealed class BankUndoService(IDbConnectionFactory db)
                     new { iUserID = portfolioId, iSuspenseLineID = item.RecordId, iExpectedJournalID = journalId },
                     commandType: CommandType.StoredProcedure);
                 var parsed = ProcResult.From(res, "Success");
+                if (parsed.Ok && RentalPayoutId(item.NewJson) is { } payoutId)
+                {
+                    // The rental entry a property rule made for this line goes too
+                    var deleted = await new Payouts.PayoutService(db).DeleteAsync(portfolioId, payoutId);
+                    if (deleted is { Ok: false })
+                        skipped.Add(new(item.RecordId, $"The line is uncoded again, but its rental entry {payoutId} couldn't be deleted: {deleted.Error}"));
+                }
                 if (parsed.Ok)
                 {
                     restored++;
@@ -284,6 +296,66 @@ public sealed class BankUndoService(IDbConnectionFactory db)
         }
 
         return new UndoBatchResult(batchKey.Trim(), restored, skipped);
+    }
+
+    /// <summary>
+    /// Puts chosen bank lines back in Unallocated, one by one (the rest of their batch stays coded). Each line's allocation
+    /// journal is removed with uspUndoBankAllocation, which refuses lines in a locked period or ticked on a reconciliation.
+    /// A rental entry the line was matched to stays: it may have been entered separately, so it is named for the user to delete.
+    /// </summary>
+    public async Task<UndoBatchResult> UnallocateLinesAsync(int portfolioId, IReadOnlyCollection<int> suspenseLineIds)
+    {
+        await using var con = db.Create();
+        var matched = (await con.QueryAsync<(int LineId, int? JournalId, string? Description)>("""
+            SELECT JL.iJournalLineID, JL.iMatchedJournalID, M.strDescription
+            FROM tblJournalLines JL
+            JOIN tblJournal J ON J.iJournalID = JL.iJournalID AND J.iUserID = @portfolioId
+            LEFT JOIN tblJournal M ON M.iJournalID = JL.iMatchedJournalID
+            WHERE JL.iJournalLineID IN @suspenseLineIds AND J.strSourceModule = 'BankImport'
+            """, new { portfolioId, suspenseLineIds })).ToDictionary(r => r.LineId);
+        var restored = 0;
+        var skipped = new List<UndoSkippedItem>();
+        foreach (var lineId in suspenseLineIds.Distinct())
+        {
+            if (!matched.TryGetValue(lineId, out var m))
+            {
+                skipped.Add(new(lineId, "That bank line wasn't found in this portfolio."));
+                continue;
+            }
+            if (m.JournalId is not { } journalId)
+            {
+                skipped.Add(new(lineId, "That line is already unallocated."));
+                continue;
+            }
+            var res = await con.QuerySingleOrDefaultAsync<string?>("uspUndoBankAllocation",
+                new { iUserID = portfolioId, iSuspenseLineID = lineId, iExpectedJournalID = journalId }, commandType: CommandType.StoredProcedure);
+            var parsed = ProcResult.From(res, "Success");
+            if (!parsed.Ok)
+            {
+                skipped.Add(new(lineId, parsed.Error ?? "Could not unallocate."));
+                continue;
+            }
+            restored++;
+            if (m.Description is { } d && d.StartsWith("Matched to payout ", StringComparison.Ordinal))
+                skipped.Add(new(lineId, $"Unallocated. It was matched to a payout or rental entry ({d}), which stays; delete it too if it was made only for this line."));
+        }
+        return new UndoBatchResult("", restored, skipped);
+    }
+
+    /// <summary>The rental entry recorded with an allocation item, if any.</summary>
+    public static int? RentalPayoutId(string? json)
+    {
+        if (json is null)
+            return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.TryGetProperty("rentalPayoutId", out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static async Task<ProcResult> UndoRuleItemAsync(IDbConnection con, int portfolioId, BankUndoItem item)
