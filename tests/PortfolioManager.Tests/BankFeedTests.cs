@@ -77,6 +77,17 @@ public class BankFeedTests
     }
 
     [Fact]
+    public void Zero_amount_notices_on_loan_accounts_are_left_out()
+    {
+        var day = new DateOnly(2026, 12, 1);
+        var (fresh, foreign) = BankFeedService.PickNew(
+            [new("rate", day, "INTEREST RATE CHANGE", 0m, "AUD", true), new("int", day, "INTEREST", -12.34m, "AUD", true)],
+            day, "AUD", new HashSet<string>());
+        Assert.Equal(["int"], fresh.Select(t => t.Id));
+        Assert.Equal(0, foreign);
+    }
+
+    [Fact]
     public void Window_looks_back_a_week_past_the_newest_line_but_not_before_the_start()
     {
         var today = new DateOnly(2026, 12, 5);

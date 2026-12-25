@@ -184,6 +184,9 @@ public sealed class BankFeedService(IDbConnectionFactory db, RedbarkApiClient ap
         var foreign = 0;
         foreach (var t in fetched)
         {
+            // Banks put $0 notices (e.g. a rate change) on loan accounts; there's nothing to post, and the import refuses them
+            if (t.Amount == 0)
+                continue;
             if (!t.Posted || t.Date < importFrom || seen.Contains(t.Id) || picked.Any(p => p.Id == t.Id))
                 continue;
             if (accountCurrency is { Length: > 0 } && !string.Equals(t.Currency, accountCurrency, StringComparison.OrdinalIgnoreCase))
