@@ -333,12 +333,17 @@ over a SQL Server database whose stored procedures post the double-entry journal
   Accounting gets *tracking categories* on invoice, bill, claim and journal lines with a profit and loss by option,
   *budgets* by account and month with budget against actual, and *foreign currency* bank accounts, invoices and bills with
   realised gains and losses on payment and a revaluation at a date's rates.
-- **Personal spending** (Money > Spending and budget, migration 2026-12-25-personal-spending-menu.sql): one click adds
+- **Personal spending** (Money > Spending and budget, migration 2026-12-25-01-personal-spending-menu.sql): one click adds
   `3900 Personal spending` with twelve starter categories as equity (drawings) sub-accounts, so personal spending never
   reaches the profit and loss, the tax workpapers or the return. Bank lines are coded to them with the usual allocation
   and rules. The page shows each category for a week (Monday to Sunday) or calendar month against a monthly budget,
   kept in the year's "Personal spending" budget (budget against actual on the Budgets page includes these accounts).
   Pure logic: `Core/Money/PersonalSpending.cs` (`PersonalSpendingRules`).
+- **Bills and sinking funds** (Money > Bills and sinking funds, migration 2026-12-25-02-personal-bills.sql): each
+  regular bill or sinking fund with its amount, frequency (weekly to yearly) and one due date. The page shows the cost
+  per week, month and year, the next due date (stepped from the saved one, month ends kept), how much should be set
+  aside by now (the bill spread over the days since it was last due) and, when the bill names its account, the last
+  ledger amount on that account within 5% or $1 of the bill. Pure logic: `Core/Money/PersonalBills.cs` (`PersonalBillRules`).
 - **October 2026 extras** (migrations 2026-10-26-01 to -07):
   - *Part units*: trades, DRPs, demergers, takeovers and option exercises take up to 8 decimal places (`FormRules.UnitsProblem`),
     and journal descriptions show them without trailing zeros (`fnUnitsText`).
@@ -746,9 +751,12 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
   plus `tblPracticeRuleAccountMap` and `uspGetPracticeRuleAccountMaps`, `uspSavePracticeRuleAccountMap` and
   `uspDeletePracticeRuleAccountMap` so Practice / Global bank rules sync cleanly across instances and external
   accounting systems without ever sharing client data.
-- `2026-12-25-personal-spending-menu.sql`: Money > Spending and budget. `uspGetMenuUsage` also returns `HasMoney`
+- `2026-12-25-01-personal-spending-menu.sql`: Money > Spending and budget. `uspGetMenuUsage` also returns `HasMoney`
   (the portfolio has its own equity account 3900 Personal spending), so the Money menu shows once personal spending is
   set up. Read only. Before it runs the Money menu shows only when switched on in Portfolio settings.
+- `2026-12-25-02-personal-bills.sql`: Money > Bills and sinking funds. Adds `tblPersonalBills` (name, amount,
+  frequency, one due date, optional account, sinking fund and active flags), `uspSavePersonalBill` and
+  `uspDeletePersonalBill`, and has `uspGetMenuUsage` also count a bill for `HasMoney`. Run after `-01`.
 
 ## API and MCP server
 

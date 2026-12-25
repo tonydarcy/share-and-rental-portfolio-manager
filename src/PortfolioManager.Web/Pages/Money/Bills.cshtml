@@ -1,0 +1,153 @@
+@page
+@model PortfolioManager.Web.Pages.Money.BillsModel
+@using PortfolioManager.Core.Money
+@{
+    ViewData["Title"] = "Bills and sinking funds";
+    var editing = Model.Input.BillId > 0;
+}
+
+<div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom gap-2">
+    <h1 class="h2 mb-0">Bills and sinking funds</h1>
+    <a asp-page="/Money/Spending" class="btn btn-sm btn-outline-secondary">Spending and budget</a>
+</div>
+
+@if (Model.Portfolio is null)
+{
+    <div class="alert alert-info">You don't have access to any portfolios yet.</div>
+    return;
+}
+
+@functions {
+    private static string DueText(BillStatus s) => s.DaysUntilDue switch
+    {
+        0 => "Today",
+        1 => "Tomorrow",
+        _ => $"In {s.DaysUntilDue} days",
+    };
+}
+
+@{
+    async Task Table(string heading, IReadOnlyList<BillStatus> rows, string empty)
+    {
+        await Task.CompletedTask;
+        <h2 class="h5 mt-3">@heading</h2>
+        <div class="card shadow-sm mb-3">
+            <div class="table-responsive">
+                <table class="table table-sm table-hover mb-0 align-middle">
+                    <thead class="table-light">
+                        <tr><th>Name</th><th class="text-end">Amount</th><th>How often</th><th class="text-end">Per week</th><th class="text-end">Per month</th><th class="text-end">Per year</th>
+                            <th>Next due</th><th class="text-end">Set aside by now</th><th>Last paid</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                        @if (rows.Count == 0)
+                        {
+                            <tr><td colspan="10" class="text-center text-muted p-3">@empty</td></tr>
+                        }
+                        @foreach (var s in rows)
+                        {
+                            <tr>
+                                <td>@s.Bill.Name</td>
+                                <td class="text-end">@s.Bill.Amount.ToString("C")</td>
+                                <td>@PersonalBillRules.Label(s.Bill.Frequency)</td>
+                                <td class="text-end">@s.PerWeek.ToString("C")</td>
+                                <td class="text-end">@s.PerMonth.ToString("C")</td>
+                                <td class="text-end">@s.PerYear.ToString("C")</td>
+                                <td class="text-nowrap">@s.NextDue.ToString("d MMM yyyy") <span class="small @(s.DaysUntilDue <= 7 ? "text-warning-emphasis fw-semibold" : "text-muted")">@DueText(s)</span></td>
+                                <td class="text-end">@s.SetAsideNow.ToString("C")</td>
+                                <td class="text-nowrap small">
+                                    @if (s.LastPaid is { } p)
+                                    {
+                                        <span class="@(s.PaidThisCycle ? "text-success" : "text-muted")">@p.Date.ToString("d MMM yyyy") (@p.Amount.ToString("C"))</span>
+                                    }
+                                    else if (s.Bill.AccountId is null)
+                                    {
+                                        <span class="text-muted">No account</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">Not found</span>
+                                    }
+                                </td>
+                                <td class="text-end text-nowrap">
+                                    @if (Model.CanEdit)
+                                    {
+                                        <a asp-route-edit="@s.Bill.BillId" class="btn btn-sm btn-outline-secondary">Edit</a>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                    @if (rows.Count > 0)
+                    {
+                        <tfoot class="table-light fw-semibold">
+                            <tr><td colspan="3">Total</td><td class="text-end">@rows.Sum(r => r.PerWeek).ToString("C")</td><td class="text-end">@rows.Sum(r => r.PerMonth).ToString("C")</td>
+                                <td class="text-end">@rows.Sum(r => r.PerYear).ToString("C")</td><td></td><td class="text-end">@rows.Sum(r => r.SetAsideNow).ToString("C")</td><td colspan="2"></td></tr>
+                        </tfoot>
+                    }
+                </table>
+            </div>
+        </div>
+    }
+}
+
+@if (Model.Active.Count > 0)
+{
+    <div class="row g-3 mb-2">
+        <div class="col-sm-4"><div class="card shadow-sm card-body"><div class="text-muted small">Put aside each week</div><div class="fs-4">@Model.Active.Sum(a => a.PerWeek).ToString("C")</div></div></div>
+        <div class="col-sm-4"><div class="card shadow-sm card-body"><div class="text-muted small">Should be set aside by now</div><div class="fs-4">@Model.Active.Sum(a => a.SetAsideNow).ToString("C")</div></div></div>
+        <div class="col-sm-4"><div class="card shadow-sm card-body"><div class="text-muted small">Due in the next 30 days</div><div class="fs-4">@Model.Active.Where(a => a.DaysUntilDue <= 30).Sum(a => a.Bill.Amount).ToString("C")</div></div></div>
+    </div>
+    <p class="small text-muted mb-0">Compare "Should be set aside by now" with your bills account balance: if the balance is lower, you're behind.</p>
+}
+
+@{ await Table("Bills", Model.Bills.ToList(), "No bills yet. Add your subscriptions, insurance, rego and so on below."); }
+@{ await Table("Sinking funds", Model.SinkingFunds.ToList(), "No sinking funds yet. Use one for costs you save towards, such as gifts or holidays."); }
+
+@if (Model.Inactive.Count > 0)
+{
+    <p class="small text-muted">Switched off: @foreach (var b in Model.Inactive) { <a asp-route-edit="@b.BillId" class="me-2">@b.Name</a> }</p>
+}
+
+@if (Model.CanEdit)
+{
+    <form method="post" asp-page-handler="Save" class="card shadow-sm card-body mt-3" style="max-width: 46rem" id="bill-form">
+        <h2 class="h6">@(editing ? $"Change {Model.Input.Name}" : "Add a bill or sinking fund")</h2>
+        <input type="hidden" asp-for="Input.BillId" />
+        <div class="row g-2">
+            <div class="col-md-6"><label class="form-label" asp-for="Input.Name">Name</label><input asp-for="Input.Name" class="form-control" maxlength="100" required placeholder="e.g. Car insurance" /></div>
+            <div class="col-md-3"><label class="form-label" asp-for="Input.Amount">Amount each time</label><input asp-for="Input.Amount" type="number" min="0.01" step="0.01" class="form-control" required /></div>
+            <div class="col-md-3">
+                <label class="form-label" asp-for="Input.Frequency">How often</label>
+                <select asp-for="Input.Frequency" class="form-select">
+                    @foreach (var f in Enum.GetValues<BillFrequency>()) { <option value="@f">@PersonalBillRules.Label(f)</option> }
+                </select>
+            </div>
+            <div class="col-md-4"><label class="form-label" asp-for="Input.DueDate">A due date</label><input asp-for="Input.DueDate" type="date" class="form-control" required /></div>
+            <div class="col-md-8">
+                <label class="form-label" asp-for="Input.AccountId">Coded to (to find when it was last paid)</label>
+                <select asp-for="Input.AccountId" class="form-select">
+                    <option value="">None</option>
+                    @foreach (var a in Model.Accounts) { <option value="@a.AccountId">@a.Display</option> }
+                </select>
+            </div>
+        </div>
+        <div class="form-check mt-2"><input asp-for="Input.IsSinkingFund" class="form-check-input" /><label class="form-check-label" asp-for="Input.IsSinkingFund">Sinking fund (money saved towards a cost, rather than a bill)</label></div>
+        @if (editing)
+        {
+            <div class="form-check"><input asp-for="Input.IsActive" class="form-check-input" /><label class="form-check-label" asp-for="Input.IsActive">Active (untick to switch it off without deleting it)</label></div>
+        }
+        else
+        {
+            <input type="hidden" asp-for="Input.IsActive" />
+        }
+        <p class="small text-muted mt-2 mb-2">Enter any one due date: later ones are worked out from it.</p>
+        <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary">@(editing ? "Save" : "Add")</button>
+            @if (editing)
+            {
+                <a asp-route-edit="" class="btn btn-outline-secondary">Cancel</a>
+                <button type="submit" asp-page-handler="Delete" asp-route-id="@Model.Input.BillId" formnovalidate class="btn btn-outline-danger ms-auto">Delete</button>
+            }
+        </div>
+    </form>
+}

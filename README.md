@@ -97,6 +97,8 @@ Live site: https://app.shareportfoliomanager.com. You can use it there, or run y
   revaluation.
 - Personal spending and budget (Money menu): code everyday spending to personal categories that are kept out of the
   profit and loss and the tax return, and see each week or month against a budget.
+- Bills and sinking funds (Money menu): what each regular bill costs a week, month and year, when it's next due, how
+  much should be set aside by now, and when it was last paid.
 - Switch an old single-entry portfolio to double entry (Portfolio settings): posts the journal every trade, cash
   transaction, payout, DRP, return of capital, demerger, fund statement and loan entry would have posted, so the
   ledger reports include them. New portfolios are always double entry.
