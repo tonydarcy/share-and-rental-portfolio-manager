@@ -238,6 +238,7 @@ public static class BackupPlan
         Owned("tblBudgets", "iBudgetID") with { Ids = Ids(("iTrackingOptionID", Options)) },
         Child("tblBudgetLines", "iBudgetID", "tblBudgets") with { Ids = Ids(("iAccountID", Accounts)) },
         Owned("tblPersonalBills", "iBillID") with { Ids = Ids(("iAccountID", Accounts)) },
+        Owned("tblCashCalendarAccounts") with { Ids = Ids(("iAccountID", Accounts)) },
         Owned("tblBankReconciliation", "iReconciliationID") with { Ids = Ids(("iAccountID", Accounts)) },
         Child("tblBankReconciliationLine", "iReconciliationID", "tblBankReconciliation") with { Ids = Ids(("iJournalLineID", Lines)) },
         Owned("tblAllocationRule", "iRuleID") with { Ids = Ids(("iAccountID", Accounts), ("iTaxCodeID", TaxCodes)) },

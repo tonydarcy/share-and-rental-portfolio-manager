@@ -7,9 +7,9 @@ namespace PortfolioManager.Core.Money;
 /// <summary>How often a bill comes. Stored by name in tblPersonalBills.strFrequency.</summary>
 public enum BillFrequency { Weekly, Fortnightly, Monthly, Quarterly, HalfYearly, Yearly }
 
-/// <summary>One regular bill or sinking fund (tblPersonalBills).</summary>
+/// <summary>One regular bill or sinking fund, or (IsIncome) money coming in such as net pay or rent (tblPersonalBills).</summary>
 public sealed record PersonalBill(int BillId, string Name, decimal Amount, BillFrequency Frequency, DateOnly DueDate,
-    int? AccountId, bool IsSinkingFund, bool IsActive);
+    int? AccountId, bool IsSinkingFund, bool IsActive, bool IsIncome = false);
 
 /// <summary>When a bill was last paid, found in the ledger on its account.</summary>
 public sealed record BillPayment(DateOnly Date, decimal Amount);
@@ -101,8 +101,19 @@ public static class PersonalBillRules
 /// <summary>Reads and saves personal bills (2026-12-25-02-personal-bills.sql).</summary>
 public sealed class PersonalBillService(IDbConnectionFactory db)
 {
-    private sealed record Row(int iBillID, string strName, decimal dblAmount, string strFrequency, DateTime dtmDueDate,
-        int? iAccountID, bool bIsSinkingFund, bool bIsActive);
+    /// <summary>A class read with SELECT *, so a database without 2026-12-25-03 (no bIsIncome) still reads.</summary>
+    private sealed class Row
+    {
+        public int iBillID { get; init; }
+        public string strName { get; init; } = "";
+        public decimal dblAmount { get; init; }
+        public string strFrequency { get; init; } = "";
+        public DateTime dtmDueDate { get; init; }
+        public int? iAccountID { get; init; }
+        public bool bIsSinkingFund { get; init; }
+        public bool bIsActive { get; init; }
+        public bool bIsIncome { get; init; }
+    }
 
     public async Task<IReadOnlyList<PersonalBill>> GetBillsAsync(int portfolioId)
     {
@@ -110,12 +121,11 @@ public sealed class PersonalBillService(IDbConnectionFactory db)
         try
         {
             var rows = await con.QueryAsync<Row>("""
-                SELECT iBillID, strName, dblAmount, strFrequency, dtmDueDate, iAccountID, bIsSinkingFund, bIsActive
-                FROM tblPersonalBills WHERE iUserID = @portfolioId ORDER BY bIsSinkingFund, strName
+                SELECT * FROM tblPersonalBills WHERE iUserID = @portfolioId ORDER BY bIsSinkingFund, strName
                 """, new { portfolioId });
             return rows.Select(r => new PersonalBill(r.iBillID, r.strName, r.dblAmount,
                     Enum.TryParse<BillFrequency>(r.strFrequency, out var f) ? f : BillFrequency.Monthly,
-                    DateOnly.FromDateTime(r.dtmDueDate), r.iAccountID, r.bIsSinkingFund, r.bIsActive))
+                    DateOnly.FromDateTime(r.dtmDueDate), r.iAccountID, r.bIsSinkingFund, r.bIsActive, r.bIsIncome))
                 .ToList();
         }
         catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 208)
@@ -154,7 +164,7 @@ public sealed class PersonalBillService(IDbConnectionFactory db)
         if (bill.Amount <= 0)
             return ProcResult.Failed("Enter the amount, more than zero.");
         await using var con = db.Create();
-        var row = await con.QuerySingleAsync<(string Result, int? Id)>("uspSavePersonalBill", new
+        var p = new DynamicParameters(new
         {
             iUserId = portfolioId,
             iBillID = bill.BillId,
@@ -165,7 +175,10 @@ public sealed class PersonalBillService(IDbConnectionFactory db)
             iAccountID = bill.AccountId,
             bIsSinkingFund = bill.IsSinkingFund,
             bIsActive = bill.IsActive,
-        }, commandType: CommandType.StoredProcedure);
+        });
+        if (bill.IsIncome)
+            p.Add("bIsIncome", true); // only income needs 2026-12-25-03; bills still save before it runs
+        var row = await con.QuerySingleAsync<(string Result, int? Id)>("uspSavePersonalBill", p, commandType: CommandType.StoredProcedure);
         return ProcResult.From(row.Result, "Success", row.Id);
     }
 

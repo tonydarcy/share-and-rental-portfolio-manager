@@ -344,6 +344,10 @@ over a SQL Server database whose stored procedures post the double-entry journal
   per week, month and year, the next due date (stepped from the saved one, month ends kept), how much should be set
   aside by now (the bill spread over the days since it was last due) and, when the bill names its account, the last
   ledger amount on that account within 5% or $1 of the bill. Pure logic: `Core/Money/PersonalBills.cs` (`PersonalBillRules`).
+- **Cash calendar** (Money > Cash calendar, migration 2026-12-25-03-cash-calendar.sql): the next 60 days, starting from
+  today's balance of the ticked bank, offset and savings accounts, adding money coming in (pay, rent: kept as income
+  items in `tblPersonalBills`) and taking off active bills (sinking funds left out) on their due dates, with a running
+  balance, the lowest point and a warning on the first day cash runs short. Pure logic: `Core/Money/CashCalendar.cs`.
 - **October 2026 extras** (migrations 2026-10-26-01 to -07):
   - *Part units*: trades, DRPs, demergers, takeovers and option exercises take up to 8 decimal places (`FormRules.UnitsProblem`),
     and journal descriptions show them without trailing zeros (`fnUnitsText`).
@@ -757,6 +761,9 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
 - `2026-12-25-02-personal-bills.sql`: Money > Bills and sinking funds. Adds `tblPersonalBills` (name, amount,
   frequency, one due date, optional account, sinking fund and active flags), `uspSavePersonalBill` and
   `uspDeletePersonalBill`, and has `uspGetMenuUsage` also count a bill for `HasMoney`. Run after `-01`.
+- `2026-12-25-03-cash-calendar.sql`: Money > Cash calendar. Adds `tblPersonalBills.bIsIncome` (money coming in, such
+  as net pay and rent), `tblCashCalendarAccounts` (the accounts whose balance is "Cash today") and
+  `uspSaveCashCalendarAccounts`, and lets `uspSavePersonalBill` take `@bIsIncome`. Run after `-02`.
 
 ## API and MCP server
 

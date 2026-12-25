@@ -200,6 +200,7 @@ public static class MainMenu
                 new("Spending", [
                     new("Spending and budget", "/Money/Spending") { Keywords = "budget personal categories groceries" },
                     new("Bills and sinking funds", "/Money/Bills") { Keywords = "bills subscriptions sinking funds due" },
+                    new("Cash calendar", "/Money/CashCalendar") { Keywords = "cash flow forecast pay rent" },
                 ]),
             ]) { Area = MenuArea.Money },
             new("reports", "Reports", "bi-bar-chart",
