@@ -104,6 +104,7 @@ builder.Services.AddScoped<PriceUpdateRunStore>();
 builder.Services.AddScoped<GroupService>();
 builder.Services.AddScoped<ImportService>();
 builder.Services.AddScoped<ChartOfAccountsService>();
+builder.Services.AddScoped<AccountBalanceService>();
 builder.Services.AddScoped<JournalService>();
 builder.Services.AddScoped<LedgerReportService>();
 builder.Services.AddScoped<RealisedGainService>();

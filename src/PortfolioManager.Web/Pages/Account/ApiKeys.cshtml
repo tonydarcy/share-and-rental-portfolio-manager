@@ -42,7 +42,7 @@
                             <tr class="@(k.Active ? "" : "text-muted")">
                                 <td>@k.Name</td>
                                 <td class="font-monospace small">@k.Prefix…</td>
-                                <td>@(k.ReadOnly ? "Look only" : "Look and change")</td>
+                                <td>@(k.ReadOnly ? "Look only" : "Look and change")@if (k.PortfolioId is not null) {<div class="small text-muted">Only @(k.PortfolioName ?? $"portfolio {k.PortfolioId}")</div>}</td>
                                 <td class="small">@k.Created.ToString("d")</td>
                                 <td class="small">@(k.LastUsed?.ToString("g") ?? "Never")</td>
                                 <td class="text-end">
@@ -119,6 +119,18 @@
                 <div class="form-check mb-3">
                     <input class="form-check-input" type="checkbox" asp-for="ReadOnly" />
                     <label class="form-check-label" asp-for="ReadOnly"><strong>Read only:</strong> it can look at everything but change nothing</label>
+                </div>
+                <div class="mb-3">
+                    <label asp-for="PortfolioId" class="form-label">Portfolios it can open</label>
+                    <select asp-for="PortfolioId" class="form-select">
+                        <option value="">All my portfolios</option>
+                        @foreach (var p in Model.Portfolios)
+                        {
+                            <option value="@p.PortfolioId">Only @p.Name</option>
+                        }
+                    </select>
+                    <span asp-validation-for="PortfolioId" class="text-danger small"></span>
+                    <div class="form-text">A key for one portfolio can't see or change any other, and can't use phone alerts or practice rules.</div>
                 </div>
                 <button type="submit" class="btn btn-primary">Make key</button>
             </div>

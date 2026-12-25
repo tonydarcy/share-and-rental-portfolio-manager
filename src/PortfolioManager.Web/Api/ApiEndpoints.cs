@@ -34,6 +34,7 @@ public static class ApiEndpoints
         Post(api, "/portfolios/{portfolioId:int}/cash", "add_cash_transaction");
         Get(api, "/portfolios/{portfolioId:int}/bank-accounts", "list_bank_accounts");
         Get(api, "/portfolios/{portfolioId:int}/ledger-accounts", "list_ledger_accounts");
+        Get(api, "/portfolios/{portfolioId:int}/balances", "get_account_balances");
         Get(api, "/portfolios/{portfolioId:int}/chart-of-accounts", "list_chart_of_accounts");
         Post(api, "/portfolios/{portfolioId:int}/chart-of-accounts", "create_ledger_account");
         Patch(api, "/portfolios/{portfolioId:int}/chart-of-accounts/{accountId:int}", "edit_ledger_account");
@@ -82,6 +83,10 @@ public static class ApiEndpoints
         // Public market reference data sync (prices, FX, securities, CPI, shared 2027 valuations — no client data)
         Get(api, "/market-reference", "export_market_reference_data");
         Post(api, "/market-reference/export", "export_market_reference_data");
+
+        // The same balances at a short address without the version, for scripts and spreadsheets (read only)
+        var unversioned = app.MapGroup("/api").RequireAuthorization(Policy).RequireRateLimiting(RateLimit).DisableAntiforgery();
+        Get(unversioned, "/portfolios/{portfolioId:int}/balances", "get_account_balances");
 
         var mcp = app.MapGroup("/mcp").RequireAuthorization(Policy).RequireRateLimiting(RateLimit).DisableAntiforgery();
         mcp.MapPost("", async (HttpContext http, McpServer server) => await server.HandleAsync(http));
