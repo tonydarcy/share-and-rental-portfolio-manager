@@ -63,9 +63,10 @@ public class BankFeedsModel(CurrentPortfolio current, BankFeedService feeds, ILo
         return await RunAsync(async () =>
         {
             var found = await feeds.ConnectAsync(Portfolio!.PortfolioId, ApiKey, HttpContext.RequestAborted);
-            return found.Count == 0
+            return (found.Count == 0
                 ? "Key saved, but Redbark has no bank accounts for it yet. Connect your bank in Redbark, then press Check Redbark for accounts."
-                : $"Key saved. Redbark has {found.Count} bank account{(found.Count == 1 ? "" : "s")}. Pick the bank account each one feeds below.";
+                : $"Key saved. Redbark has {found.Count} bank account{(found.Count == 1 ? "" : "s")}. Pick the bank account each one feeds below.")
+                + (found.SkippedNote is { } note ? " " + note : "");
         });
     }
 
@@ -76,7 +77,7 @@ public class BankFeedsModel(CurrentPortfolio current, BankFeedService feeds, ILo
         return await RunAsync(async () =>
         {
             var found = await feeds.RefreshAccountsAsync(Portfolio!.PortfolioId, HttpContext.RequestAborted);
-            return $"Redbark has {found.Count} bank account{(found.Count == 1 ? "" : "s")}.";
+            return $"Redbark has {found.Count} bank account{(found.Count == 1 ? "" : "s")}." + (found.SkippedNote is { } note ? " " + note : "");
         });
     }
 
@@ -100,7 +101,7 @@ public class BankFeedsModel(CurrentPortfolio current, BankFeedService feeds, ILo
     {
         if (!await LoadAsync())
             return Forbid();
-        return await RunAsync(async () => (await feeds.SyncAsync(Portfolio!.PortfolioId, HttpContext.RequestAborted)).Summary);
+        return await RunAsync(async () => BankFeedLog.Write(logger, Portfolio!.PortfolioId, await feeds.SyncAsync(Portfolio!.PortfolioId, HttpContext.RequestAborted)).Summary);
     }
 
     public async Task<IActionResult> OnPostSyncBackAsync()
@@ -112,7 +113,7 @@ public class BankFeedsModel(CurrentPortfolio current, BankFeedService feeds, ILo
             Problems = "Pick the date to go back to.";
             return RedirectToPage();
         }
-        return await RunAsync(async () => (await feeds.SyncAsync(Portfolio!.PortfolioId, Since,
+        return await RunAsync(async () => BankFeedLog.Write(logger, Portfolio!.PortfolioId, await feeds.SyncAsync(Portfolio!.PortfolioId, Since,
             string.IsNullOrEmpty(SinceAccount) ? null : SinceAccount, HttpContext.RequestAborted)).Summary);
     }
 
@@ -143,8 +144,9 @@ public class BankFeedsModel(CurrentPortfolio current, BankFeedService feeds, ILo
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Bank feed failed for portfolio {PortfolioId}", Portfolio!.PortfolioId);
-            Problems = "Something went wrong and nothing more was imported. Try again, or import a statement file instead.";
+            var reference = BankFeedFailure.NewReference();
+            logger.LogError(ex, "Bank feed failed for portfolio {PortfolioId}, reference {Reference}", Portfolio!.PortfolioId, reference);
+            Problems = $"Something went wrong (reference {reference}). Accounts already done before the problem stay imported. Try again, or import a statement file instead.";
         }
         return RedirectToPage();
     }

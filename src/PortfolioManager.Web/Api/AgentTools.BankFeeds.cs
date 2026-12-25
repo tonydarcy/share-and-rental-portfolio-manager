@@ -1,3 +1,4 @@
+using PortfolioManager.Web.Services;
 using PortfolioManager.Core.BankFeeds;
 
 namespace PortfolioManager.Web.Api;
@@ -110,7 +111,8 @@ public sealed partial class AgentTools
             Message = found.Count == 0
                 ? "Key saved, but Redbark has no bank accounts for it yet. Connect the bank in Redbark, then refresh_bank_feed_accounts."
                 : $"Key saved. Redbark has {found.Count} bank account{(found.Count == 1 ? "" : "s")}; link each with link_bank_feed_account.",
-            FeedAccounts = found.Select(a => new { ExternalAccountId = a.ExternalId, a.Name, a.Currency, BankAccountId = a.AccountId }),
+            LeftOut = found.SkippedNote,
+            FeedAccounts = found.Accounts.Select(a => new { ExternalAccountId = a.ExternalId, a.Name, a.Currency, BankAccountId = a.AccountId }),
         };
     });
 
@@ -120,7 +122,8 @@ public sealed partial class AgentTools
         return new
         {
             Message = $"Redbark has {found.Count} bank account{(found.Count == 1 ? "" : "s")}.",
-            FeedAccounts = found.Select(a => new { ExternalAccountId = a.ExternalId, a.Name, a.Currency, BankAccountId = a.AccountId }),
+            LeftOut = found.SkippedNote,
+            FeedAccounts = found.Accounts.Select(a => new { ExternalAccountId = a.ExternalId, a.Name, a.Currency, BankAccountId = a.AccountId }),
         };
     });
 
@@ -163,8 +166,13 @@ public sealed partial class AgentTools
 
     private static async Task<object?> SyncBankFeed(AgentCall c) => await Feed(c, async feeds =>
     {
-        var result = await feeds.SyncAsync(c.PortfolioId, c.Date("since"), c.String("externalAccountId"));
-        return new { Message = result.Summary, result.Imported, result.Allocated, SkippedAlreadyInLedger = result.AlreadyInLedger, result.Notes };
+        var result = BankFeedLog.Write(c.Service<ILogger<BankFeedService>>(), c.PortfolioId,
+            await feeds.SyncAsync(c.PortfolioId, c.Date("since"), c.String("externalAccountId")));
+        return new
+        {
+            Message = result.Summary, result.Imported, result.Allocated, SkippedAlreadyInLedger = result.AlreadyInLedger, result.Notes,
+            FailedAccounts = result.Failed.Select(f => new { f.Account, f.Reason, f.Reference }),
+        };
     });
 
     private static async Task<object?> DisconnectBankFeed(AgentCall c) => await Feed(c, async feeds =>
