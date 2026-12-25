@@ -276,8 +276,17 @@ public sealed class PortfolioService(IDbConnectionFactory db)
         accessible.FirstOrDefault(p => p.PortfolioId == requestedId)
         ?? accessible.FirstOrDefault(p => p.PortfolioId == userId)
         ?? accessible.FirstOrDefault();
-    private sealed record MenuUsageRow(bool HasBusiness, bool HasProperty, bool HasPracticeDetails, string? EntityType,
-        string? PortfolioChoices, string? LoginChoices);
+    /// <summary>A class, not a positional record, so a database that hasn't run the newest menu migration (no HasMoney) still reads.</summary>
+    private sealed class MenuUsageRow
+    {
+        public bool HasBusiness { get; init; }
+        public bool HasProperty { get; init; }
+        public bool HasPracticeDetails { get; init; }
+        public string? EntityType { get; init; }
+        public string? PortfolioChoices { get; init; }
+        public string? LoginChoices { get; init; }
+        public bool HasMoney { get; init; }
+    }
 
     /// <summary>
     /// What the top menu needs for a login looking at a portfolio (uspGetMenuUsage). Every menu shows until the
@@ -293,7 +302,7 @@ public sealed class PortfolioService(IDbConnectionFactory db)
             return row is null
                 ? MenuUsage.Everything(portfolioCount, isAustralia)
                 : new MenuUsage(row.HasBusiness, row.HasProperty, row.HasPracticeDetails, row.EntityType?.Trim() ?? "",
-                    row.PortfolioChoices, row.LoginChoices, portfolioCount, isAustralia);
+                    row.PortfolioChoices, row.LoginChoices, portfolioCount, isAustralia, row.HasMoney);
         }
         catch (SqlException ex) when (ex.Number == 2812) // stored procedure not found
         {

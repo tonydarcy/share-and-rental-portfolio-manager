@@ -111,7 +111,8 @@ public sealed class TrackingService(IDbConnectionFactory db)
             FROM tblJournalLines L
             JOIN tblJournal J ON J.iJournalID = L.iJournalID
             JOIN tblChartOfAccounts A ON A.iAccountID = L.iAccountID
-            WHERE J.iUserID = @portfolioId AND J.dtmTransactionDate BETWEEN @from AND @to AND A.strAccountType IN ('Revenue', 'Expense')
+            WHERE J.iUserID = @portfolioId AND J.dtmTransactionDate BETWEEN @from AND @to
+              AND (A.strAccountType IN ('Revenue', 'Expense') OR L.iAccountID IN (SELECT iAccountID FROM tblBudgetLines WHERE iBudgetID = @budgetId))
             GROUP BY A.iAccountID, A.iAccountNumber, A.strAccountName, A.strAccountType, L.{column}
             """, new { portfolioId, from = from.ToDateTime(TimeOnly.MinValue), to = to.ToDateTime(TimeOnly.MinValue) });
         return rows.Where(r => r.Amount != 0).Select(r => new TrackedAmount(r.AccountId, r.Number, r.Name, r.Type, r.OptionId, r.Amount)).ToList();
@@ -232,7 +233,8 @@ public sealed class BudgetService(IDbConnectionFactory db)
     }
 
     /// <summary>
-    /// Each income and expense account's budget and actual for the twelve months of the budget's year. With a tracking
+    /// Each income and expense account's budget and actual for the twelve months of the budget's year, plus any other
+    /// account with a budget (such as personal spending categories, which are equity). With a tracking
     /// option on the budget, only journal lines with that option count as actual.
     /// </summary>
     public async Task<IReadOnlyList<BudgetLine>> CompareAsync(int portfolioId, Budget budget, YearStart? start = null)
@@ -250,11 +252,12 @@ public sealed class BudgetService(IDbConnectionFactory db)
             FROM tblJournalLines L
             JOIN tblJournal J ON J.iJournalID = L.iJournalID
             JOIN tblChartOfAccounts A ON A.iAccountID = L.iAccountID
-            WHERE J.iUserID = @portfolioId AND J.dtmTransactionDate BETWEEN @from AND @to AND A.strAccountType IN ('Revenue', 'Expense')
+            WHERE J.iUserID = @portfolioId AND J.dtmTransactionDate BETWEEN @from AND @to
+              AND (A.strAccountType IN ('Revenue', 'Expense') OR L.iAccountID IN (SELECT iAccountID FROM tblBudgetLines WHERE iBudgetID = @budgetId))
               AND (@option IS NULL OR L.iTrackingOption1ID = @option OR L.iTrackingOption2ID = @option)
             GROUP BY A.iAccountID, A.iAccountNumber, A.strAccountName, A.strAccountType,
                      DATEFROMPARTS(YEAR(J.dtmTransactionDate), MONTH(J.dtmTransactionDate), 1)
-            """, new { portfolioId, from = from.ToDateTime(TimeOnly.MinValue), to = to.ToDateTime(TimeOnly.MinValue), option = budget.TrackingOptionId });
+            """, new { portfolioId, from = from.ToDateTime(TimeOnly.MinValue), to = to.ToDateTime(TimeOnly.MinValue), option = budget.TrackingOptionId, budgetId = budget.BudgetId });
         var budgetAccounts = amounts.ByAccount.Keys.ToList();
         var names = budgetAccounts.Count == 0
             ? new Dictionary<int, (int Number, string Name, string Type)>()

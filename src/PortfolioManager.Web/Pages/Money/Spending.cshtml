@@ -1,0 +1,143 @@
+@page
+@model PortfolioManager.Web.Pages.Money.SpendingModel
+@using PortfolioManager.Core.Money
+@using PortfolioManager.Core.Tax
+@{
+    ViewData["Title"] = "Spending and budget";
+    var r = Model.Report;
+    var view = Model.Mode == SpendingView.Week ? "week" : "month";
+    var p = Model.Period;
+}
+
+<div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom gap-2">
+    <h1 class="h2 mb-0">Spending and budget</h1>
+    @if (r?.IsSetUp == true)
+    {
+        <div class="btn-group" role="group" aria-label="Show">
+            <a asp-route-view="week" asp-route-date="@p.From.ToString("yyyy-MM-dd")" class="btn btn-sm @(view == "week" ? "btn-primary" : "btn-outline-primary")">Week</a>
+            <a asp-route-view="month" asp-route-date="@p.From.ToString("yyyy-MM-dd")" class="btn btn-sm @(view == "month" ? "btn-primary" : "btn-outline-primary")">Month</a>
+        </div>
+    }
+</div>
+
+@if (Model.Portfolio is null)
+{
+    <div class="alert alert-info">You don't have access to any portfolios yet.</div>
+    return;
+}
+
+@if (r is null || !r.IsSetUp)
+{
+    <div class="card shadow-sm card-body" style="max-width: 46rem">
+        <h2 class="h5">Track where your money goes</h2>
+        <p>Code your everyday spending (groceries, fuel, eating out and so on) to personal spending categories, then see each week or month against a budget.</p>
+        <p>Personal spending isn't tax deductible, so these categories are kept out of your profit and loss and your tax return. They sit in the chart of accounts as
+            <em>drawings</em> under <strong>@PersonalSpendingRules.ParentNumber @PersonalSpendingRules.ParentName</strong>. Deductible costs still go to the usual expense accounts.</p>
+        @if (Model.CanEdit)
+        {
+            <form method="post" asp-page-handler="SetUp" asp-route-view="@Model.View" asp-route-date="@Model.Date?.ToString("yyyy-MM-dd")">
+                <button type="submit" class="btn btn-primary">Set up personal spending</button>
+            </form>
+            <p class="small text-muted mt-2 mb-0">Adds: @string.Join(", ", PersonalSpendingRules.StarterCategories). You can rename, add or switch off categories later.</p>
+        }
+    </div>
+    return;
+}
+
+<div class="d-flex align-items-center gap-2 mb-3">
+    <a asp-route-view="@view" asp-route-date="@p.Previous.From.ToString("yyyy-MM-dd")" class="btn btn-sm btn-outline-secondary" aria-label="Previous"><i class="bi bi-chevron-left"></i></a>
+    <h2 class="h5 mb-0">@p.Label</h2>
+    <a asp-route-view="@view" asp-route-date="@p.Next.From.ToString("yyyy-MM-dd")" class="btn btn-sm btn-outline-secondary" aria-label="Next"><i class="bi bi-chevron-right"></i></a>
+    <span class="text-muted small">@p.From.ToString("d MMM") to @p.To.ToString("d MMM yyyy")</span>
+</div>
+
+<div class="row g-3 mb-3">
+    <div class="col-sm-4"><div class="card shadow-sm card-body"><div class="text-muted small">Spent</div><div class="fs-4">@r.Spent.ToString("C")</div></div></div>
+    <div class="col-sm-4"><div class="card shadow-sm card-body"><div class="text-muted small">Budget</div><div class="fs-4">@(r.Budget > 0 ? r.Budget.ToString("C") : "Not set")</div></div></div>
+    <div class="col-sm-4"><div class="card shadow-sm card-body"><div class="text-muted small">@(view == "week" ? "Last week" : "Last month")</div><div class="fs-4">@r.PreviousSpent.ToString("C")</div></div></div>
+</div>
+
+@if (Model.EditingBudget)
+{
+    <form method="post" asp-page-handler="Budget" asp-route-view="@Model.View" asp-route-date="@Model.Date?.ToString("yyyy-MM-dd")">
+        <input type="hidden" name="year" value="@r.BudgetYear" />
+        <div class="card shadow-sm mb-3">
+            <table class="table table-sm mb-0 align-middle">
+                <thead class="table-light"><tr><th>Category</th><th class="text-end" style="width: 12rem">Monthly budget</th></tr></thead>
+                <tbody>
+                    @foreach (var l in r.Lines)
+                    {
+                        <tr>
+                            <td><label for="m@(l.AccountId)">@l.Name</label></td>
+                            <td><input id="m@(l.AccountId)" name="Monthly[@l.AccountId]" type="number" min="0" step="0.01" class="form-control form-control-sm text-end"
+                                       value="@(l.MonthlyBudget > 0 ? l.MonthlyBudget.ToString("0.00") : "")" /></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="small text-muted">Saved for @FinancialYear.Label(r.BudgetYear, RegionSettings.Current.YearStart), the same amount each month. A week's budget is a twelfth of a year's months spread over 52 weeks.</p>
+        <button type="submit" class="btn btn-primary">Save budget</button>
+        <a asp-route-view="@Model.View" asp-route-date="@Model.Date?.ToString("yyyy-MM-dd")" class="btn btn-outline-secondary">Cancel</a>
+    </form>
+    return;
+}
+
+<div class="card shadow-sm mb-3">
+    <div class="table-responsive">
+        <table class="table table-sm table-hover mb-0 align-middle">
+            <thead class="table-light">
+                <tr><th>Category</th><th class="text-end">Spent</th><th class="text-end">Budget</th><th class="text-end">Left</th><th style="width: 22%"></th><th class="text-end">@(view == "week" ? "Last week" : "Last month")</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var l in r.Lines)
+                {
+                    var pct = l.Budget > 0 ? (int)Math.Min(100, Math.Round(l.Spent / l.Budget * 100)) : 0;
+                    <tr>
+                        <td>@l.Name</td>
+                        <td class="text-end">@l.Spent.ToString("C")</td>
+                        <td class="text-end">@(l.Budget > 0 ? l.Budget.ToString("C") : "")</td>
+                        <td class="text-end @(l.Over ? "text-danger" : "")">@(l.Budget > 0 ? l.Left.ToString("C") : "")</td>
+                        <td>
+                            @if (l.Budget > 0)
+                            {
+                                <div class="progress" style="height: .5rem" role="progressbar" aria-label="@l.Name spent" aria-valuenow="@pct" aria-valuemin="0" aria-valuemax="100">
+                                    <div class="progress-bar @(l.Over ? "bg-danger" : pct >= 80 ? "bg-warning" : "bg-success")" style="width: @pct%"></div>
+                                </div>
+                            }
+                        </td>
+                        <td class="text-end text-muted">@l.PreviousSpent.ToString("C")</td>
+                    </tr>
+                }
+            </tbody>
+            <tfoot class="table-light fw-semibold">
+                <tr><td>Total</td><td class="text-end">@r.Spent.ToString("C")</td><td class="text-end">@(r.Budget > 0 ? r.Budget.ToString("C") : "")</td>
+                    <td class="text-end @(r.Budget > 0 && r.Spent > r.Budget ? "text-danger" : "")">@(r.Budget > 0 ? (r.Budget - r.Spent).ToString("C") : "")</td><td></td>
+                    <td class="text-end text-muted">@r.PreviousSpent.ToString("C")</td></tr>
+            </tfoot>
+        </table>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-7">
+        <p class="small text-muted mb-2">Spending shows here once bank transactions are coded to these categories.
+            <a asp-page="/Accounting/Unallocated">Code bank transactions</a> or <a asp-page="/Accounting/Rules">set up rules</a> so the same shops are coded for you.
+            These categories are kept out of the profit and loss and the tax return.</p>
+        @if (Model.CanEdit)
+        {
+            <a asp-route-view="@Model.View" asp-route-date="@Model.Date?.ToString("yyyy-MM-dd")" asp-route-budget="true" class="btn btn-sm btn-outline-primary">Set monthly budget</a>
+            <a asp-page="/Accounting/Accounts" class="btn btn-sm btn-outline-secondary">Rename or switch off categories</a>
+        }
+    </div>
+    @if (Model.CanEdit)
+    {
+        <div class="col-lg-5">
+            <form method="post" asp-page-handler="AddCategory" asp-route-view="@Model.View" asp-route-date="@Model.Date?.ToString("yyyy-MM-dd")" class="d-flex gap-2">
+                <label class="visually-hidden" for="name">New category</label>
+                <input id="name" name="name" class="form-control form-control-sm" maxlength="255" required placeholder="New category, e.g. Pets" />
+                <button type="submit" class="btn btn-sm btn-primary text-nowrap">Add category</button>
+            </form>
+        </div>
+    }
+</div>
