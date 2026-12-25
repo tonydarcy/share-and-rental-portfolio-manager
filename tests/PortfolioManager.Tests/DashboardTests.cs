@@ -148,15 +148,9 @@ public class DashboardTests
     public void Odd_bas_periods_have_no_due_date() => Assert.Null(DashboardFigures.NextBas(Today, 4));
 
     [Fact]
-    public void Stale_prices_and_missing_costs_are_flagged()
+    public void Missing_costs_are_flagged()
     {
         var holdings = new[] { H("CBA", 10, 400, 300), H("OLD", 10, 50, 40), H("NONE", 5, 10, 0), H("SOLD", 0, 0, 0), H("USD", 100, 150, 150, "FOREX") };
-        var dates = new Dictionary<string, DateTime>
-        {
-            [DashboardFigures.PriceKey("asx", "cba ")] = new(2026, 10, 24),
-            [DashboardFigures.PriceKey("ASX", "OLD")] = new(2026, 10, 1),
-        };
-        Assert.Equal(["OLD", "NONE"], DashboardFigures.StalePrices(holdings, dates, Today).Select(h => h.StockCode));
         Assert.Equal(["NONE"], DashboardFigures.MissingCost(holdings).Select(h => h.StockCode));
     }
 

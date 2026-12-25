@@ -23,11 +23,17 @@ public sealed record PriceUpdateSummary(
 /// </summary>
 public sealed class PriceUpdateService(IPriceStore store, IPriceProvider provider)
 {
-    public async Task<PriceUpdateSummary> RunAsync(DateOnly from, DateOnly to, Action<string>? log = null, CancellationToken ct = default)
+    /// <param name="maxCatchUpDays">
+    /// When a symbol's latest price on file is older than <paramref name="from"/>, fetch from the day after it instead,
+    /// going back at most this many days (0 turns it off). See <see cref="PriceAge.FetchFrom"/>.
+    /// </param>
+    public async Task<PriceUpdateSummary> RunAsync(DateOnly from, DateOnly to, Action<string>? log = null, CancellationToken ct = default,
+        int maxCatchUpDays = 0)
     {
         log ??= _ => { };
         var symbols = await store.GetSymbolsToUpdateAsync(ct);
         log($"{symbols.Count} symbols to update from {provider.Name}, {from:yyyy-MM-dd} to {to:yyyy-MM-dd}.");
+        var onFile = maxCatchUpDays > 0 ? await store.GetLatestDatesAsync(ct) : new Dictionary<PriceSymbol, DateOnly>();
 
         var results = new List<SymbolUpdate>();
         var latest = new Dictionary<PriceSymbol, DailyPrice>();
@@ -41,7 +47,10 @@ public sealed class PriceUpdateService(IPriceStore store, IPriceProvider provide
                 continue;
             }
 
-            var fetched = await provider.GetDailyPricesAsync(symbol, from, to, ct);
+            var symbolFrom = PriceAge.FetchFrom(from, to, onFile.TryGetValue(new PriceSymbol(symbol.ExchangeCode.Trim().ToUpperInvariant(), symbol.StockCode.Trim().ToUpperInvariant()), out var lastOnFile) ? lastOnFile : null, maxCatchUpDays);
+            if (symbolFrom < from)
+                log($"{symbol}: latest price on file is {lastOnFile:yyyy-MM-dd}, so fetching from {symbolFrom:yyyy-MM-dd} to fill the gap.");
+            var fetched = await provider.GetDailyPricesAsync(symbol, symbolFrom, to, ct);
             if (!fetched.IsOk)
             {
                 results.Add(new SymbolUpdate(symbol, fetched.Status, 0, null, fetched.Message));

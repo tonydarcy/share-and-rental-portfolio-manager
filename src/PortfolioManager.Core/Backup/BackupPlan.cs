@@ -293,6 +293,7 @@ public static class BackupPlan
     {
         ["tblUsers"] = "the portfolio's own row: a restore makes a new one and copies only its settings",
         ["tblPortfolioPermissions"] = "sharing belongs to logins on one site",
+        ["tblPriceUpdateRuns"] = "a log of the site's daily price updater, not portfolio data",
         ["tblPortfolioInvites"] = "sharing belongs to logins on one site",
         ["tblFamilyGroups"] = "a login's grouping of portfolios",
         ["tblFamilyGroupMembers"] = "a login's grouping of portfolios",

@@ -12,6 +12,50 @@
 
 <div asp-validation-summary="All" class="alert alert-danger py-2" role="alert"></div>
 
+@if (Model.Runs is { } runs)
+{
+    var lastWorked = PortfolioManager.Core.Prices.PriceUpdateRunRules.LastWorked(runs);
+    <div class="card shadow-sm mb-3 @(Model.UpdaterOverdue ? "border-danger" : "")">
+        <div class="card-body">
+            <h2 class="h5">Daily price updater</h2>
+            @if (runs.Count == 0)
+            {
+                <p class="mb-0 text-muted">No runs recorded yet. Once the price updater is set up in Task Scheduler (see the
+                    "Automatic end-of-day share prices" section of README-razor-pages.md), each run shows here.</p>
+            }
+            else
+            {
+                <p class="@(Model.UpdaterOverdue ? "text-danger fw-semibold" : "")">
+                    @(lastWorked is null ? "None of the recent runs worked." : $"Last worked {lastWorked.Finished:d MMM yyyy h:mm tt}.")
+                    @if (Model.UpdaterOverdue)
+                    {
+                        <span>Check the task in Task Scheduler on the server, its log file and the EODHD key. Once it works again,
+                            the next run fills in the missing days by itself.</span>
+                    }
+                </p>
+                <div class="table-responsive">
+                    <table class="table table-sm small mb-0">
+                        <thead><tr><th>Finished</th><th class="text-end">Symbols</th><th class="text-end">Failed</th><th class="text-end">Prices saved</th><th>Newest price</th><th>Problems</th></tr></thead>
+                        <tbody>
+                            @foreach (var r in runs)
+                            {
+                                <tr class="@(r.Worked ? "" : "table-danger")">
+                                    <td class="text-nowrap">@r.Finished.ToString("d MMM yyyy h:mm tt")</td>
+                                    <td class="text-end">@r.Symbols</td>
+                                    <td class="text-end">@r.Failed</td>
+                                    <td class="text-end">@r.PricesSaved</td>
+                                    <td class="text-nowrap">@r.LatestPrice?.ToString("d MMM yyyy")</td>
+                                    <td class="text-break">@r.Message</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+}
+
 <div class="card shadow-sm mb-3">
     <div class="card-body">
         <p class="mb-2">

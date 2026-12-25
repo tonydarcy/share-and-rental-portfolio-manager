@@ -12,6 +12,7 @@ using PortfolioManager.Core.Payouts;
 using PortfolioManager.Core.Performance;
 using PortfolioManager.Core.Portfolios;
 using PortfolioManager.Core.Practice;
+using PortfolioManager.Core.Prices;
 using PortfolioManager.Core.Regions;
 using PortfolioManager.Core.Rentals;
 using PortfolioManager.Core.Reports;
@@ -189,6 +190,28 @@ public class IndexModel(
 
     // ---- Needs attention ----
 
+    /// <summary>Tells the site admin when the daily price updater has stopped working.</summary>
+    private async Task AddPriceUpdaterAttentionAsync()
+    {
+        if (!Get<SiteAdmin>().IsAdmin(User))
+            return;
+        try
+        {
+            var runs = await Get<PriceUpdateRunStore>().GetRecentAsync(5);
+            if (PriceUpdateRunRules.IsOverdue(runs, DateTime.Now))
+            {
+                var last = PriceUpdateRunRules.LastWorked(runs);
+                Attention.Add(new(last is null ? "The price updater hasn't worked in its recent runs"
+                    : $"The price updater last worked on {last.Finished:d MMM yyyy}", "/Import/Prices", true));
+            }
+        }
+        catch (Exception ex)
+        {
+            // Usually the price update runs migration hasn't been run yet
+            logger.LogDebug(ex, "Couldn't read price updater runs");
+        }
+    }
+
     public List<AttentionItem> Attention { get; } = [];
 
     private async Task LoadAttentionAsync(int id)
@@ -198,10 +221,11 @@ public class IndexModel(
             Attention.Add(new($"{unallocated:N0} bank line{(unallocated == 1 ? "" : "s")} to code", "/Accounting/Unallocated", unallocated > 20));
 
         var holdings = (await Get<HoldingsService>().GetHoldingsAsync(id, null, true)).Holdings;
-        var dates = await dashboard.GetLastPriceDatesAsync(holdings.Select(h => (h.ExchangeCode, h.StockCode)));
-        var stale = DashboardFigures.StalePrices(holdings, dates, Today);
+        var stale = holdings.Where(h => h.PriceIsOld).ToList();
         if (stale.Count > 0)
-            Attention.Add(new($"Prices more than {DashboardFigures.StalePriceDays} days old: {Codes(stale)}", "/Prices/Manual"));
+            Attention.Add(new($"Prices more than {PriceAge.MaxTradingDays} trading days old, so values are out of date: {Codes(stale)}", "/Holdings",
+                stale.Count * 2 >= holdings.Count(h => h.Units > 0)));
+        await AddPriceUpdaterAttentionAsync();
         var noCost = DashboardFigures.MissingCost(holdings);
         if (noCost.Count > 0)
             Attention.Add(new($"No cost recorded for {Codes(noCost)}, so gains and tax are wrong", "/Trades/Index", true));

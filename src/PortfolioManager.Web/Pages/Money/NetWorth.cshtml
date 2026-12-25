@@ -72,6 +72,13 @@ else
                     <div class="col-sm-4"><label class="form-label" for="Date">Date</label><input type="date" id="Date" name="Date" value="@Model.Date?.ToString("yyyy-MM-dd")" class="form-control form-control-sm" required readonly="@(Model.Editing is not null)" /></div>
                     <div class="col-sm-8"><label class="form-label" for="Note">Note (optional)</label><input id="Note" name="Note" value="@Model.Note" maxlength="200" class="form-control form-control-sm" /></div>
                 </div>
+                @if (Model.OldPrices.Count > 0)
+                {
+                    <div class="alert alert-warning small py-2">
+                        The share value below uses prices more than @PortfolioManager.Core.Prices.PriceAge.MaxTradingDays trading days old for
+                        @string.Join(", ", Model.OldPrices), so it may be out of date. See <a asp-page="/Holdings">Holdings</a> for each price's date.
+                    </div>
+                }
                 <table class="table table-sm mb-2 align-middle">
                     <thead><tr><th>What</th><th style="width: 9rem">Owned or owed</th><th class="text-end" style="width: 9rem">Amount</th></tr></thead>
                     <tbody>
