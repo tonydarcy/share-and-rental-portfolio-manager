@@ -15,6 +15,7 @@ public class PricesModel(
     SiteAdmin admin,
     ImportService imports,
     MarketReferenceSyncService refSync,
+    PriceUpdateRunStore runs,
     ILogger<PricesModel> logger) : PageModel
 {
     [BindProperty]
@@ -52,7 +53,26 @@ public class PricesModel(
 
     public ImportPreview<SharePriceRow>? Preview { get; private set; }
 
-    public IActionResult OnGet() => admin.IsAdmin(User) ? Page() : Forbid();
+    /// <summary>The daily price updater's recent runs, newest first; null when they couldn't be read (shown on the first visit only).</summary>
+    public IReadOnlyList<PriceUpdateRun>? Runs { get; private set; }
+
+    public bool UpdaterOverdue => Runs is not null && PriceUpdateRunRules.IsOverdue(Runs, DateTime.Now);
+
+    public async Task<IActionResult> OnGetAsync(CancellationToken ct)
+    {
+        if (!admin.IsAdmin(User))
+            return Forbid();
+        try
+        {
+            Runs = await runs.GetRecentAsync(10, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Usually migration 2026-12-25-10-price-update-runs.sql hasn't been run yet
+            logger.LogWarning(ex, "Couldn't read the price updater's runs");
+        }
+        return Page();
+    }
 
     public async Task<IActionResult> OnPostPreviewAsync()
     {
