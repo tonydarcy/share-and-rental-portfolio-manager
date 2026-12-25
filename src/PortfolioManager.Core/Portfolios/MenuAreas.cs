@@ -11,6 +11,8 @@ public enum MenuArea
     EntityTax,
     /// <summary>The practice view: a Clients menu first, home is the practice dashboard. Kept per login.</summary>
     Practice,
+    /// <summary>Personal spending and budget.</summary>
+    Money,
 }
 
 /// <summary>What a portfolio's menu choice for an area is.</summary>
@@ -25,7 +27,8 @@ public sealed record MenuUsage(
     string? PortfolioChoices,
     string? LoginChoices,
     int PortfolioCount = 1,
-    bool IsAustralia = true)
+    bool IsAustralia = true,
+    bool HasMoney = false)
 {
     /// <summary>Used before the menu migration has run: every menu shows, as it did before.</summary>
     public static MenuUsage Everything(int portfolioCount, bool isAustralia) =>
@@ -44,11 +47,12 @@ public static class MenuAreas
         MenuArea.Property => "Property (rental properties)",
         MenuArea.EntityTax => "Company, trust and SMSF tax pages",
         MenuArea.Practice => "Practice view (Clients menu first, for accountants)",
+        MenuArea.Money => "Money (personal spending and budget)",
         _ => area.ToString(),
     };
 
     /// <summary>The areas chosen on a portfolio's settings (Practice is chosen per login).</summary>
-    public static readonly IReadOnlyList<MenuArea> PortfolioAreas = [MenuArea.Business, MenuArea.Property, MenuArea.EntityTax];
+    public static readonly IReadOnlyList<MenuArea> PortfolioAreas = [MenuArea.Business, MenuArea.Property, MenuArea.EntityTax, MenuArea.Money];
 
     /// <summary>Reads text such as 'Business=on;Property=off'. Unknown or missing parts mean automatic.</summary>
     public static Dictionary<MenuArea, MenuChoice> Parse(string? text)
@@ -98,6 +102,7 @@ public static class MenuAreas
         MenuArea.EntityTax => usage.IsAustralia && !string.IsNullOrWhiteSpace(usage.EntityType)
                               && !usage.EntityType.Trim().Equals("Individual", StringComparison.OrdinalIgnoreCase),
         MenuArea.Practice => usage.HasPracticeDetails || usage.PortfolioCount >= PracticePortfolioCount,
+        MenuArea.Money => usage.HasMoney,
         _ => true,
     };
 

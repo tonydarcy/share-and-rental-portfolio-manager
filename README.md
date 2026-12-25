@@ -95,6 +95,8 @@ Live site: https://app.shareportfoliomanager.com. You can use it there, or run y
 - Realised gains posted automatically on each sale, and market value revaluation with deferred tax.
 - Budgets, tracking categories (with a profit and loss by category), foreign currency accounts and foreign exchange
   revaluation.
+- Personal spending and budget (Money menu): code everyday spending to personal categories that are kept out of the
+  profit and loss and the tax return, and see each week or month against a budget.
 - Switch an old single-entry portfolio to double entry (Portfolio settings): posts the journal every trade, cash
   transaction, payout, DRP, return of capital, demerger, fund statement and loan entry would have posted, so the
   ledger reports include them. New portfolios are always double entry.

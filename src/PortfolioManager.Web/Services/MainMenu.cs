@@ -195,6 +195,12 @@ public static class MainMenu
                     new("Review checklist", "/Rentals/Review"),
                 ]),
             ]) { Area = MenuArea.Property },
+            new("money", "Money", "bi-wallet2",
+            [
+                new("Spending", [
+                    new("Spending and budget", "/Money/Spending") { Keywords = "budget personal categories groceries" },
+                ]),
+            ]) { Area = MenuArea.Money },
             new("reports", "Reports", "bi-bar-chart",
             [
                 new("Performance", [
