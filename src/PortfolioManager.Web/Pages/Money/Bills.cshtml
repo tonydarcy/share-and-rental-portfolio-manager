@@ -105,7 +105,7 @@
 
 @if (Model.Inactive.Count > 0)
 {
-    <p class="small text-muted">Switched off: @foreach (var b in Model.Inactive) { <a asp-route-edit="@b.BillId" class="me-2">@b.Name</a> }</p>
+    <p class="small text-muted">Switched off or ended: @foreach (var b in Model.Inactive) { <a asp-route-edit="@b.BillId" class="me-2">@b.Name</a> }</p>
 }
 
 @if (Model.CanEdit)
@@ -127,6 +127,8 @@
                 <input asp-for="Input.EveryMonths" type="number" min="1" max="@PersonalBillRules.MaxEveryMonths" step="1" class="form-control" placeholder="e.g. 24 for every 2 years" />
             </div>
             <div class="col-md-4"><label class="form-label" asp-for="Input.DueDate">A due date</label><input asp-for="Input.DueDate" type="date" class="form-control" required /></div>
+            <div class="col-md-4"><label class="form-label" asp-for="Input.StartDate">Starts (optional)</label><input asp-for="Input.StartDate" type="date" class="form-control" title="No due dates before this" /></div>
+            <div class="col-md-4"><label class="form-label" asp-for="Input.EndDate">Ends (optional)</label><input asp-for="Input.EndDate" type="date" class="form-control" title="No due dates after this, such as the last loan repayment" /></div>
             <div class="col-md-4">
                 <label class="form-label" asp-for="Input.CashAccountId">Paid from (optional)</label>
                 <select asp-for="Input.CashAccountId" class="form-select" title="The bank account it comes out of, so the cash calendar can show each account">

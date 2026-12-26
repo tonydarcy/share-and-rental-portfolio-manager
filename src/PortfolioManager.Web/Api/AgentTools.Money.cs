@@ -67,7 +67,8 @@ public sealed partial class AgentTools
             + "to add one; with billId only the fields given change. Each item is saved on its own, so one refused item doesn't stop the "
             + "rest: check each result. A sinking fund is money put aside for a bill (shown on Bills, left out of the cash calendar); "
             + "income is money coming in such as net pay; a transfer (cashAccountId and toAccountId) moves money between two accounts, "
-            + "such as a weekly move to the bills account. dueDate is any due date: the next ones are stepped from it.",
+            + "such as a weekly move to the bills account. dueDate is any due date: the next ones are stepped from it. "
+            + "startDate and endDate (optional) limit a regular item to a stretch of time.",
             true, new ToolSchema().Portfolio()
                 .Array("bills", $"The items (1 to {MaxBillsPerCall})", new ToolSchema()
                     .Int("billId", "The item to change, from list_personal_bills (leave out to add one)")
@@ -76,6 +77,9 @@ public sealed partial class AgentTools
                     .String("frequency", "How often (required for a new one; Once for a one-off; EveryNMonths with everyMonths, e.g. 24 for every 2 years)", choices: BillFrequencies)
                     .Int("everyMonths", $"Months between due dates, for EveryNMonths (1 to {PersonalBillRules.MaxEveryMonths})")
                     .Date("dueDate", "A due date (required for a new one)")
+                    .Date("startDate", "Optional: no due dates before this (regular items only)")
+                    .Date("endDate", "Optional: no due dates after this, e.g. when a transfer stops (regular items only)")
+                    .Bool("clearDates", "true removes the start and end dates")
                     .Int("accountId", "Ledger account it's paid to, so the last payment is found (0 for none)")
                     .Bool("sinkingFund", "Money put aside for it rather than a bill paid on the date (default false)")
                     .Bool("income", "Money coming in, such as pay (default false)")
@@ -299,6 +303,9 @@ public sealed partial class AgentTools
                 b.EveryMonths,
                 Every = b.FrequencyLabel,
                 b.DueDate,
+                b.StartDate,
+                b.EndDate,
+                Ended = b.HasEnded(MoneyToday),
                 b.CashAccountId,
                 b.ToAccountId,
                 b.AccountId,
@@ -327,6 +334,9 @@ public sealed partial class AgentTools
         public int? EveryMonths { get; init; }
         public int? CashAccountId { get; init; }
         public int? ToAccountId { get; init; }
+        public DateOnly? StartDate { get; init; }
+        public DateOnly? EndDate { get; init; }
+        public bool? ClearDates { get; init; }
         public bool? Active { get; init; }
     }
 
@@ -372,8 +382,11 @@ public sealed partial class AgentTools
         var cash = a.CashAccountId is { } ca ? ca > 0 ? ca : null : stored?.CashAccountId;
         var to = a.ToAccountId is { } ta ? ta > 0 ? ta : null : stored?.ToAccountId;
         var months = frequency == BillFrequency.EveryNMonths ? a.EveryMonths ?? stored?.EveryMonths : null;
+        var clear = a.ClearDates == true;
+        var start = a.StartDate ?? (clear ? null : stored?.StartDate);
+        var end = a.EndDate ?? (clear ? null : stored?.EndDate);
         var bill = new PersonalBill(stored?.BillId ?? 0, name, amount.Value, frequency.Value, due.Value, account, sinking, a.Active ?? stored?.IsActive ?? true, income,
-            months, cash, to);
+            months, cash, to, start, end);
         return PersonalBillRules.Check(bill) is { } problem ? (null, problem) : (bill, null);
     }
 

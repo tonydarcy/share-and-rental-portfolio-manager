@@ -354,6 +354,9 @@ over a SQL Server database whose stored procedures post the double-entry journal
   be shown on its own, with a table of each account's low point, because together they can look fine while one runs
   short. Bills can be "every so many months" (24 for every two years). New net worth snapshots also start with each
   active rental property's value (owner's share) and loan, mortgage and card liability balances from the ledger.
+  Migration 2026-12-26-06: regular items (transfers, pay, rent, bills) can have a start date and an end date, both
+  optional, so a transfer can begin next month or stop when a loan is paid off. Cash calendar items can be changed
+  (pencil button), not just added and deleted. A bill whose end date has passed moves to the switched-off list.
 - **Money overview, savings goals, net worth and FIRE** (migration 2026-12-25-04-money-goals-net-worth.sql):
   Money > Money overview shows this month's spending, unpaid bills due in two weeks, the cash calendar's low point,
   goals and net worth, with a getting-started list. *Savings goals*: target, weekly amount, optional date and optional
@@ -801,6 +804,9 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
   default, changeable per portfolio in `tblRentalCategoryAccounts`) through a new `uspPostPayoutJournal`;
   `uspMoveRentalExpenses` moves past entries out of 5400 (or back) and skips locked periods. Old entries stay in 5400
   until the move button on Property > Profit and loss by property is pressed. Run after `-04`.
+- `2026-12-26-06-bill-start-end-dates.sql`: optional start and end dates on personal bills, pay and transfers
+  (`tblPersonalBills.dtmStartDate`, `dtmEndDate`, `uspSavePersonalBill`). Until it is run, items save without the dates
+  (saving one with a date gives an error). Run after `2026-12-25-06`.
 - `2026-12-26-term-deposit-ledger-account.sql`: adds `tblFixedIncome.iAccountID` and `uspSetFixedIncomeAccount`, so a
   term deposit or bond can name the ledger asset account its money sits in. The Health check then compares the face value
   held with that account. Until it is run, the account picker on Term deposits and bonds is hidden.

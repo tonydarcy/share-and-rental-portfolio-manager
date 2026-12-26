@@ -4,6 +4,8 @@
 @{
     ViewData["Title"] = "Cash calendar";
     var r = Model.Shown;
+    var ed = Model.Editing;
+    var eDir = ed is null ? "in" : ed.IsTransfer ? "transfer" : ed.IsIncome ? "in" : "out";
     var cashChoices = Model.LikelyAccounts.Concat(Model.OtherAccounts.Where(a => Model.Chosen.Contains(a.AccountId))).ToList();
 }
 
@@ -117,17 +119,19 @@
                 <table class="table table-sm mb-2">
                     @foreach (var i in Model.Items)
                     {
-                        var past = i.Frequency == BillFrequency.Once && i.DueDate < Model.Today;
+                        var past = (i.Frequency == BillFrequency.Once && i.DueDate < Model.Today) || i.HasEnded(Model.Today);
                         <tr class="@(past ? "text-muted" : "")">
                             <td>@i.Name</td>
                             <td class="text-end @(i.IsIncome ? "text-success" : "")">@((i.IsIncome || i.IsTransfer ? i.Amount : -i.Amount).ToString("C"))</td>
                             <td>@(i.Frequency == BillFrequency.Once ? i.DueDate.ToString("d MMM yyyy") + (past ? " (past)" : "") : i.FrequencyLabel)
                                 @if (i.IsTransfer) { <div class="small text-muted">@Model.AccountName(i.CashAccountId) to @Model.AccountName(i.ToAccountId)</div> }
                                 else if (i.CashAccountId is not null) { <div class="small text-muted">@Model.AccountName(i.CashAccountId)</div> }
+                                @if (i.DatesLabel.Length > 0) { <div class="small text-muted">@i.DatesLabel@(i.HasEnded(Model.Today) ? " (ended)" : "")</div> }
                             </td>
-                            <td class="text-end">
+                            <td class="text-end text-nowrap">
                                 @if (Model.CanEdit)
                                 {
+                                    <a asp-route-edit="@i.BillId" asp-route-days="@Model.Days" class="btn btn-sm btn-link p-0 me-2" aria-label="Change @i.Name"><i class="bi bi-pencil"></i></a>
                                     <form method="post" asp-page-handler="DeleteItem" asp-route-id="@i.BillId" class="d-inline">
                                         <button type="submit" class="btn btn-sm btn-link text-danger p-0" aria-label="Delete @i.Name"><i class="bi bi-x-lg"></i></button>
                                     </form>
@@ -139,36 +143,50 @@
             }
             @if (Model.CanEdit)
             {
-                <form method="post" asp-page-handler="Item" class="row g-2">
+                <form method="post" asp-page-handler="Item" class="row g-2" id="item-form">
+                    @if (ed is not null)
+                    {
+                        <input type="hidden" name="id" value="@ed.BillId" />
+                        <div class="col-12 small fw-semibold">Change @ed.Name</div>
+                    }
                     <div class="col-4">
                         <label class="visually-hidden" for="direction">In or out</label>
-                        <select id="direction" name="direction" class="form-select form-select-sm"><option value="in">Money in</option><option value="out">Money out</option><option value="transfer">Transfer</option></select>
+                        <select id="direction" name="direction" class="form-select form-select-sm"><option value="in" selected="@(eDir == "in")">Money in</option><option value="out" selected="@(eDir == "out")">Money out</option><option value="transfer" selected="@(eDir == "transfer")">Transfer</option></select>
                     </div>
-                    <div class="col-8"><label class="visually-hidden" for="name">Name</label><input id="name" name="name" class="form-control form-control-sm" maxlength="100" required placeholder="e.g. Net pay, Tax refund" /></div>
-                    <div class="col-4"><label class="visually-hidden" for="amount">Amount</label><input id="amount" name="amount" type="number" min="0.01" step="0.01" class="form-control form-control-sm" required placeholder="Amount" /></div>
+                    <div class="col-8"><label class="visually-hidden" for="name">Name</label><input id="name" name="name" value="@ed?.Name" class="form-control form-control-sm" maxlength="100" required placeholder="e.g. Net pay, Tax refund" /></div>
+                    <div class="col-4"><label class="visually-hidden" for="amount">Amount</label><input id="amount" name="amount" value="@ed?.Amount.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)" type="number" min="0.01" step="0.01" class="form-control form-control-sm" required placeholder="Amount" /></div>
                     <div class="col-4">
                         <label class="visually-hidden" for="frequency">How often</label>
                         <select id="frequency" name="frequency" class="form-select form-select-sm">
-                            @foreach (var f in Enum.GetValues<BillFrequency>()) { <option value="@f" selected="@(f == BillFrequency.Weekly)">@PersonalBillRules.Label(f)</option> }
+                            @foreach (var f in Enum.GetValues<BillFrequency>()) { <option value="@f" selected="@(f == (ed?.Frequency ?? BillFrequency.Weekly))">@PersonalBillRules.Label(f)</option> }
                         </select>
                     </div>
-                    <div class="col-4"><label class="visually-hidden" for="dueDate">Date</label><input id="dueDate" name="dueDate" type="date" class="form-control form-control-sm" required title="The next date (or the only date, for a one-off)" /></div>
-                    <div class="col-4" id="item-months" hidden><label class="visually-hidden" for="everyMonths">Months apart</label><input id="everyMonths" name="everyMonths" type="number" min="1" max="@PersonalBillRules.MaxEveryMonths" class="form-control form-control-sm" placeholder="Months apart" /></div>
+                    <div class="col-4"><label class="visually-hidden" for="dueDate">Date</label><input id="dueDate" name="dueDate" value="@ed?.DueDate.ToString("yyyy-MM-dd")" type="date" class="form-control form-control-sm" required title="The next date (or the only date, for a one-off)" /></div>
+                    <div class="col-4" id="item-months" hidden><label class="visually-hidden" for="everyMonths">Months apart</label><input id="everyMonths" name="everyMonths" value="@ed?.EveryMonths" type="number" min="1" max="@PersonalBillRules.MaxEveryMonths" class="form-control form-control-sm" placeholder="Months apart" /></div>
                     <div class="col-6">
                         <label class="small text-muted" for="cashAccountId" id="from-label">Account (optional)</label>
                         <select id="cashAccountId" name="cashAccountId" class="form-select form-select-sm">
                             <option value="">Any account</option>
-                            @foreach (var a in cashChoices) { <option value="@a.AccountId">@a.Name</option> }
+                            @foreach (var a in cashChoices) { <option value="@a.AccountId" selected="@(a.AccountId == ed?.CashAccountId)">@a.Name</option> }
                         </select>
                     </div>
                     <div class="col-6" id="to-box" hidden>
                         <label class="small text-muted" for="toAccountId">To account</label>
                         <select id="toAccountId" name="toAccountId" class="form-select form-select-sm">
                             <option value="">Choose</option>
-                            @foreach (var a in cashChoices) { <option value="@a.AccountId">@a.Name</option> }
+                            @foreach (var a in cashChoices) { <option value="@a.AccountId" selected="@(a.AccountId == ed?.ToAccountId)">@a.Name</option> }
                         </select>
                     </div>
-                    <div class="col-12"><button type="submit" class="btn btn-sm btn-primary">Add</button> <span class="small text-muted ms-1">Regular bills go on the <a asp-page="/Money/Bills">Bills</a> page.</span></div>
+                    <div class="col-6" id="start-box">
+                        <label class="small text-muted" for="startDate">Starts (optional)</label>
+                        <input id="startDate" name="startDate" value="@ed?.StartDate?.ToString("yyyy-MM-dd")" type="date" class="form-control form-control-sm" title="Nothing before this date" />
+                    </div>
+                    <div class="col-6" id="end-box">
+                        <label class="small text-muted" for="endDate">Ends (optional)</label>
+                        <input id="endDate" name="endDate" value="@ed?.EndDate?.ToString("yyyy-MM-dd")" type="date" class="form-control form-control-sm" title="Nothing after this date" />
+                    </div>
+                    <div class="col-12"><button type="submit" class="btn btn-sm btn-primary">@(ed is null ? "Add" : "Save")</button>
+                        @if (ed is not null) { <a asp-route-days="@Model.Days" class="btn btn-sm btn-link">Cancel</a> } <span class="small text-muted ms-1">Regular bills go on the <a asp-page="/Money/Bills">Bills</a> page.</span></div>
                 </form>
                 <script>
                     (() => {
@@ -178,6 +196,9 @@
                             document.getElementById('to-box').hidden = !t;
                             document.getElementById('from-label').textContent = t ? 'From account' : 'Account (optional)';
                             document.getElementById('item-months').hidden = freq.value !== 'EveryNMonths';
+                            const once = freq.value === 'Once';
+                            document.getElementById('start-box').hidden = once;
+                            document.getElementById('end-box').hidden = once;
                         };
                         dir.addEventListener('change', show); freq.addEventListener('change', show); show();
                     })();

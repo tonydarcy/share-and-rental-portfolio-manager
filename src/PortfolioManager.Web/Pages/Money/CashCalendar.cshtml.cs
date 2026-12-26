@@ -31,6 +31,9 @@ public class CashCalendarModel(CurrentPortfolio current, CashCalendarService cal
     /// <summary>Money coming in, and one-off amounts in or out (regular bills live on the Bills page).</summary>
     public IReadOnlyList<PersonalBill> Items { get; private set; } = [];
     public int BillCount { get; private set; }
+    /// <summary>The item being changed (?edit=id), whose values fill the form.</summary>
+    [BindProperty(SupportsGet = true, Name = "edit")] public int? EditId { get; set; }
+    public PersonalBill? Editing { get; private set; }
 
     public async Task OnGetAsync()
     {
@@ -44,6 +47,7 @@ public class CashCalendarModel(CurrentPortfolio current, CashCalendarService cal
             Days = CashCalendarRules.DefaultDays;
         var all = await bills.GetBillsAsync(PortfolioId);
         Items = all.Where(b => b.IsIncome || b.IsTransfer || b.Frequency == BillFrequency.Once).OrderBy(b => b.Frequency == BillFrequency.Once).ThenBy(b => b.DueDate).ToList();
+        Editing = EditId is > 0 ? Items.FirstOrDefault(b => b.BillId == EditId) : null;
         BillCount = all.Count(b => !b.IsIncome && !b.IsTransfer && b.IsActive && !b.IsSinkingFund && b.Frequency != BillFrequency.Once);
         Report = await calendar.BuildAsync(PortfolioId, Today, Days);
         ByAccount = await calendar.BuildByAccountAsync(PortfolioId, Today, Days);
@@ -62,7 +66,7 @@ public class CashCalendarModel(CurrentPortfolio current, CashCalendarService cal
     }
 
     public async Task<IActionResult> OnPostItemAsync(string? name, decimal? amount, BillFrequency frequency, DateOnly? dueDate, string? direction,
-        int? everyMonths, int? cashAccountId, int? toAccountId)
+        int? everyMonths, int? cashAccountId, int? toAccountId, DateOnly? startDate, DateOnly? endDate, int id = 0)
     {
         if (!await LoadPortfolioAsync() || !CanEdit)
             return Forbid();
@@ -72,14 +76,20 @@ public class CashCalendarModel(CurrentPortfolio current, CashCalendarService cal
         if (transfer && (cashAccountId is not > 0 || toAccountId is not > 0))
             return Done(ProcResult.Failed("Choose the account the transfer comes from and the one it goes to."), "");
         var income = direction == "in";
+        // A change keeps what the form doesn't show (the ledger account, switched on or off)
+        var stored = id > 0 ? (await bills.GetBillsAsync(PortfolioId)).FirstOrDefault(b => b.BillId == id) : null;
+        if (id > 0 && stored is null)
+            return Done(ProcResult.Failed("That item isn't in this portfolio."), "");
+        var once = frequency == BillFrequency.Once;
         var result = await RunAsync(() => bills.SaveAsync(PortfolioId,
-            new PersonalBill(0, name ?? "", amount.Value, frequency, dueDate.Value, null, false, true, IsIncome: income,
+            new PersonalBill(id, name ?? "", amount.Value, frequency, dueDate.Value, stored?.AccountId, false, stored?.IsActive ?? true, IsIncome: income,
                 EveryMonths: frequency == BillFrequency.EveryNMonths ? everyMonths : null,
                 CashAccountId: cashAccountId is > 0 ? cashAccountId : null,
-                ToAccountId: transfer ? toAccountId : null)));
+                ToAccountId: transfer ? toAccountId : null,
+                StartDate: once ? null : startDate, EndDate: once ? null : endDate)));
         current.ForgetMenu(PortfolioId);
-        var where = !income && !transfer && frequency != BillFrequency.Once ? " It's a regular bill, so it's on the Bills page." : "";
-        return Done(result, $"\"{name?.Trim()}\" added.{where}");
+        var where = !income && !transfer && !once ? " It's a regular bill, so it's on the Bills page." : "";
+        return Done(result, $"\"{name?.Trim()}\" {(id > 0 ? "saved" : "added")}.{where}");
     }
 
     public async Task<IActionResult> OnPostDeleteItemAsync(int id)
