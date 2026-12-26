@@ -1,0 +1,93 @@
+@model ReconcileModel
+@using PortfolioManager.Core.Accounting
+@{
+    var today = ReconcileModel.Today;
+    var check = Model.Check;
+    var status = Model.Status;
+}
+<div class="card shadow-sm mb-3">
+    <div class="card-body pb-2">
+        <h2 class="h6">Where each account stands</h2>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead class="table-light"><tr><th>Account</th><th class="text-end">Ledger balance today</th><th>Last reconciled</th><th>Status</th></tr></thead>
+                <tbody>
+                    @foreach (var s in Model.Statuses)
+                    {
+                        var state = s.State(today);
+                        <tr>
+                            <td><a asp-route-accountId="@s.AccountId">@s.Name</a> <span class="small text-muted">@s.Kind</span></td>
+                            <td class="text-end">@s.ShownBalance.ToString("C")@(s.Owed ? " owed" : "")</td>
+                            <td class="small">@(s.LastStatementDate is { } d ? $"{d:d MMM yyyy}, {s.LastStatementBalance:C}" + (s.LastBy is { } by ? $" by {by}" : "") : "Never")</td>
+                            <td><span class="badge @(state switch { "Broken" => "text-bg-danger", "Overdue" => "text-bg-warning", "Reconciled" => "text-bg-success", _ => "text-bg-secondary" })">@state</span>
+                                @foreach (var c in s.Changes.Take(3)) { <div class="small text-danger">@c.Text</div> }
+                                @if (s.Changes.Count > 3) { <div class="small text-danger">and @(s.Changes.Count - 3) more changes.</div> }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (Model.Statuses.Any(s => s.Broken))
+        {
+            <p class="small text-muted mt-2 mb-0">A broken reconciliation had a line deleted, changed or added on or before its statement date after it was finished.
+                Put the line back, or reopen the reconciliation and finish it again.</p>
+        }
+    </div>
+</div>
+
+@if (Model.AccountId is { } accountId)
+{
+    <form method="get" class="card shadow-sm mb-3 no-print">
+        <div class="card-body py-2">
+            <h2 class="h6">Quick check against a statement</h2>
+            <input type="hidden" name="accountId" value="@accountId" />
+            <div class="row g-2 align-items-end">
+                <div class="col-sm-4 col-md-3"><label class="form-label small mb-0" for="qdate">Statement date</label>
+                    <input id="qdate" name="date" type="date" class="form-control form-control-sm" value="@((Model.Date ?? today).ToString("yyyy-MM-dd"))" /></div>
+                <div class="col-sm-4 col-md-3"><label class="form-label small mb-0" for="qbal">Closing balance@(status?.Owed == true ? " (amount owed)" : "")</label>
+                    <input id="qbal" name="balance" type="number" step="0.01" class="form-control form-control-sm" value="@Model.Balance" /></div>
+                <div class="col-auto"><button class="btn btn-sm btn-outline-primary">Check</button></div>
+            </div>
+            <div class="form-text">For an account whose lines all come from the bank. Enter the balance as the statement shows it@(status?.Owed == true ? ": what you owe, as a positive number" : "").</div>
+        </div>
+    </form>
+
+    @if (check is not null)
+    {
+        <div class="card shadow-sm mb-3">
+            <div class="card-body">
+                <div class="row text-center mb-2">
+                    <div class="col"><div class="small text-muted">Ledger at @check.Date.ToString("d MMM yyyy")</div><div class="fw-bold">@check.ShownLedger.ToString("C")</div></div>
+                    <div class="col"><div class="small text-muted">Statement</div><div class="fw-bold">@check.StatementBalance?.ToString("C")</div></div>
+                    <div class="col"><div class="small text-muted">Difference</div><div class="fw-bold @(check.CanReconcile ? "text-success" : "text-danger")">@check.Difference?.ToString("C")</div></div>
+                </div>
+                @if (check.CanReconcile)
+                {
+                    <form method="post" asp-page-handler="Quick" asp-route-accountId="@accountId" asp-route-date="@check.Date.ToString("yyyy-MM-dd")" asp-route-balance="@check.StatementBalance" class="no-print">
+                        <button class="btn btn-primary btn-sm">Reconcile to @check.Date.ToString("d MMM yyyy")</button>
+                        <span class="small text-muted ms-2">Ticks every line to this date and saves the date, balance and your name.</span>
+                    </form>
+                }
+                else
+                {
+                    <p class="small mb-2">Things that could explain the difference, from @check.From.ToString("d MMM yyyy"):</p>
+                    <ul class="small mb-0">
+                        @if (check.Uncoded.Count > 0) { <li>@check.Uncoded.Count bank line@(check.Uncoded.Count == 1 ? " is" : "s are") not coded yet (@check.Uncoded.Sum(h => h.Amount).ToString("C")). <a asp-page="/Accounting/Unallocated">Code them</a>.</li> }
+                        @if (check.NotFromStatement.Count > 0)
+                        {
+                            <li>@check.NotFromStatement.Count entr@(check.NotFromStatement.Count == 1 ? "y" : "ies") didn't come from the bank statement, netting to @check.NotFromStatementNet.ToString("C"):
+                                <ul>@foreach (var h in check.NotFromStatement.Take(10)) { <li>@h.Date.ToString("d MMM yyyy") @h.Description (@h.Source) @h.Amount.ToString("C")</li> }</ul></li>
+                        }
+                        @foreach (var g in check.PossibleDuplicates) { <li>Possible duplicate: @g.Count lines of @g[0].Amount.ToString("C") on @g[0].Date.ToString("d MMM yyyy") (@g[0].Description).</li> }
+                        @foreach (var (from, to) in check.Gaps) { <li>No bank lines from @from.ToString("d MMM yyyy") to @to.ToString("d MMM yyyy"). Check the feed or import that statement.</li> }
+                        @if (check.Uncoded.Count == 0 && check.NotFromStatement.Count == 0 && check.PossibleDuplicates.Count == 0 && check.Gaps.Count == 0)
+                        {
+                            <li>Nothing obvious. Compare the lines below with the statement, line by line.</li>
+                        }
+                    </ul>
+                }
+            </div>
+        </div>
+    }
+}

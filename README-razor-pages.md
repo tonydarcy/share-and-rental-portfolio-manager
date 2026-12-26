@@ -790,6 +790,10 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
   (each loan's interest is read from the bank lines in its own account), and a loan can be closed: adds
   `tblLoans.dtmClosed` and `iRefinancedToLoanID` and `uspSetLoanStatus`. No data changes. Until it is run, closing a loan
   on Debt > Loans says the migration is needed. Run after `2026-12-26-term-deposit-ledger-account.sql`.
+- `2026-12-26-03-bank-reconciliation-checks.sql`: bank reconciliations notice later changes. Ticked lines keep the date
+  and amount they had when ticked (`tblBankReconciliationLine.dtmDate`, `dblAmount`, filled by trigger
+  `trgBankReconciliationLineSnapshot`; existing ones are filled from today's values), and `tblBankReconciliation.strCompletedBy`
+  records who finished it (`uspSetBankReconciliationUser`). Run after `-02`.
 - `2026-12-26-term-deposit-ledger-account.sql`: adds `tblFixedIncome.iAccountID` and `uspSetFixedIncomeAccount`, so a
   term deposit or bond can name the ledger asset account its money sits in. The Health check then compares the face value
   held with that account. Until it is run, the account picker on Term deposits and bonds is hidden.

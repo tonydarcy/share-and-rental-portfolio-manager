@@ -89,7 +89,7 @@ public class RentalLoanInterestTests
             [new CodedLoanInterest(7, 20, 21, 100m, OnSchedule: false)], new HashSet<int> { 7, 8 });
         var entries = LedgerLoanEntries.From(moves);
         Assert.Equal(100m, entries.Where(x => x.LoanId == 7 && LoanEntryKinds.IsInterest(x.Kind)).Sum(x => x.Amount));
-        Assert.Empty(entries.Where(x => x.LoanId == 8));
+        Assert.DoesNotContain(entries, x => x.LoanId == 8);
         Assert.DoesNotContain(entries, x => x.Kind == LoanEntryKinds.Drawdown);
         Assert.False(entries.Single().OnSchedule);
     }

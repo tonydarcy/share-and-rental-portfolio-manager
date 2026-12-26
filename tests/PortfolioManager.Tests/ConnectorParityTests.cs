@@ -55,7 +55,7 @@ public class ConnectorParityTests
             ["Accounting/JournalEntry"] = (Tools("save_journal"), null, null),
             ["Accounting/Journals"] = (Tools("list_journals", "delete_journal"), null, null),
             ["Accounting/Lock"] = (Tools("get_lock_date"), SiteOnly, "locking a year should be a person's decision"),
-            ["Accounting/Reconcile"] = ([], Gap, "bank reconciliation"),
+            ["Accounting/Reconcile"] = (Tools("list_bank_reconciliations", "check_bank_reconciliation", "reconcile_bank_account"), Gap, "ticking lines one by one, reopening and deleting"),
             ["Accounting/Repeating"] = ([], Gap, "repeating journals"),
             ["Accounting/Revaluation"] = ([], Gap, "market value revaluation"),
             ["Accounting/Rules"] = (Tools("list_allocation_rules", "save_allocation_rule", "save_allocation_rules", "delete_allocation_rule", "toggle_allocation_rule", "copy_allocation_rule", "preview_practice_rules_sync", "apply_practice_rules_sync", "undo_batch"), null, null),

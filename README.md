@@ -76,6 +76,11 @@ Live site: https://app.shareportfoliomanager.com. You can use it there, or run y
   to 5 excluded NOT words, amount ranges, active/paused toggle, shared Practice rules across your portfolios,
   automated conflict diagnostics, a live "Which rule would fire?" tester, and preview-before-apply), 1-click safe
   batch undo across Web and MCP, and bank reconciliation. Bank allocation and journals have phone layouts.
+- Bank reconciliation for every bank, card and loan account, including ones with only PDF statements: tick lines
+  one by one, or check the ledger against a statement's closing balance and reconcile in one step when it agrees to
+  the cent. Cards and loans show the amount owed. When it doesn't agree, it lists uncoded lines, entries that didn't
+  come from the bank, possible duplicates and gaps in the feed. A line deleted, changed or back-dated into a
+  reconciled period marks that reconciliation as broken and names the line. Also in the connector.
 - Bank feeds (Accounting > Bank > Bank feeds): your bank transactions come in by themselves each day, through
   [Redbark](https://redbark.com), which connects to Australian banks under open banking (the Consumer Data Right).
   You sign up with Redbark yourself (Developer plan or higher, paid to Redbark), connect your bank there, and paste

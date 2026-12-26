@@ -124,6 +124,7 @@ builder.Services.AddScoped<PortfolioManager.Core.BankFeeds.BankFeedService>();
 builder.Services.AddHostedService<BankFeedScheduler>();
 builder.Services.AddScoped<RevaluationService>();
 builder.Services.AddScoped<BankReconciliationService>();
+builder.Services.AddScoped<BankRecCheckService>();
 builder.Services.AddScoped<LockedPeriodService>();
 builder.Services.AddScoped<AllocationRuleService>();
 builder.Services.AddScoped<GlobalRuleSyncService>();
