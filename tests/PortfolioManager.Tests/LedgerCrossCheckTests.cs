@@ -1,4 +1,5 @@
 using PortfolioManager.Core.Accounting;
+using PortfolioManager.Core.Rentals;
 using PortfolioManager.Core.TaxWork;
 
 namespace PortfolioManager.Tests;
@@ -29,16 +30,17 @@ public class LedgerCrossCheckTests
     }
 
     [Fact]
-    public void Rent_in_the_rent_ledger_and_on_an_agent_statement_in_one_month_is_flagged()
+    public void Rent_received_for_a_property_with_agent_statements_is_flagged_as_not_on_the_schedule()
     {
-        var dated = new[]
+        RentalProperty Property(int id, string? code) => new(id, $"{id} Smith St", null, 100, true, null) { PayoutCode = code };
+        var tenancies = new[]
         {
-            new RentalDatedAmount(7, new DateOnly(2026, 3, 2), RentalCategories.GrossRent, 600m, "Rent ledger"),
-            new RentalDatedAmount(7, new DateOnly(2026, 3, 31), RentalCategories.GrossRent, 2400m, "Agent statement"),
-            new RentalDatedAmount(7, new DateOnly(2026, 4, 30), RentalCategories.GrossRent, 2400m, "Agent statement"),
+            new Tenancy(1, 7, "Lee", null, null, new DateOnly(2025, 9, 1), null, 550, "Week", null, null, null, null, null),
+            new Tenancy(2, 8, "Kim", null, null, new DateOnly(2025, 9, 1), null, 550, "Week", null, null, null, null, null),
         };
-        var issue = Assert.Single(LedgerCrossCheckService.DoubleRentIssues(dated, new Dictionary<int, string> { [7] = "12 Smith St" }));
-        Assert.Contains("12 Smith St, Mar 2026", issue.Message);
-        Assert.True(issue.Serious);
+        var payments = new[] { new RentPayment(1, 1, new DateOnly(2026, 3, 2), 2200, null), new RentPayment(2, 2, new DateOnly(2026, 3, 2), 2200, null) };
+        var issue = Assert.Single(LedgerCrossCheckService.RentLedgerOnlyIssues([Property(7, "7SMITH"), Property(8, null)], tenancies, payments, new DateOnly(2025, 7, 1)));
+        Assert.Contains("7 Smith St", issue.Message);
+        Assert.Contains("7SMITH", issue.Message);
     }
 }

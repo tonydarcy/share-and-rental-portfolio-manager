@@ -53,8 +53,10 @@ public sealed partial class AgentTools
             ListLoanEntries),
 
         new("add_loan_entry", "Record a loan drawdown, repayment, interest or fee",
-            "Records an entry on a loan and posts its journal. Don't use it for money that also went through a bank account you code: code "
-            + "that bank line to the loan's ledger account instead (allocate_bank_transaction), or it counts twice.",
+            "Records an entry on a loan and posts its journal: drawdowns, redraws and repayments go against the portfolio's first bank "
+            + "account (11xx), interest and fees against 5300 Investment Loan Interest. So don't use it for money that also went through a bank "
+            + "account you code (code that bank line to the loan's ledger account with allocate_bank_transaction instead, or it counts twice), "
+            + "or for a loan that paid a purchase directly (use save_journal: debit the asset, credit the loan's ledger account).",
             true, new ToolSchema().Portfolio()
                 .Int("loanId", "From list_loans", required: true)
                 .Date("date", "The date", required: true)
@@ -102,8 +104,9 @@ public sealed partial class AgentTools
         // A rental property's own records
         new("get_property_records", "Show a rental property's records",
             "A rental property's tenancies, rent received (the rent ledger, with arrears), bills passed on to the tenant, maintenance jobs, "
-            + "inspections and compliance items, with their ids. Rent received, tenant bills and jobs feed the rental schedule; they aren't "
-            + "ledger journals, so don't also record the same rent as a rental entry.",
+            + "inspections and compliance items, with their ids. Jobs and tenant bills feed the rental schedule. Rent received feeds it only "
+            + "when the property has no payout code; otherwise its rent comes from rental entries and these payments just track arrears. "
+            + "None of these are ledger journals.",
             false, new ToolSchema().Portfolio().Int("propertyId", "From list_rental_properties", required: true).Build(),
             GetPropertyRecords),
 
@@ -127,8 +130,9 @@ public sealed partial class AgentTools
             SaveTenancy),
 
         new("add_rent_payment", "Record rent received from a tenant",
-            "Records rent a tenant paid, for a self-managed property, so arrears are tracked and the rent reaches the rental schedule. If an "
-            + "agent collects the rent, record the agent's statement with add_rental_entry instead; doing both counts the rent twice.",
+            "Records rent a tenant paid, so arrears are tracked. It reaches the rental schedule only when the property has no payout code. "
+            + "Rent that goes through the bank or an agent is better recorded as a rental entry (add_rental_entry or "
+            + "allocate_bank_transaction_to_property), which also reaches the ledger.",
             true, new ToolSchema().Portfolio()
                 .Int("tenancyId", "From get_property_records", required: true)
                 .Date("date", "When it was paid", required: true)
@@ -237,7 +241,7 @@ public sealed partial class AgentTools
     ];
 
     private static object Done(Core.Data.ProcResult r, string message) =>
-        r.Ok ? new { Message = message, Id = r.Id } : throw new AgentToolException(400, r.Error!);
+        !r.Ok ? throw new AgentToolException(400, r.Error!) : r.Id is { } id ? new { Message = message, Id = id } : new { Message = message };
 
     /// <summary>An id given as 0 clears the link; left out keeps what was there.</summary>
     private static int? IdOrClear(AgentCall c, string name, int? stored) =>
@@ -459,9 +463,17 @@ public sealed partial class AgentTools
                 a.Asset.Disposed, a.Asset.TerminationValue, a.Opening, ThisYearDeduction = a.Deduction,
             }),
             Categories = RentalCategories.All.Select(k => new { k.Key, k.Name, k.Hint })
-                .Concat(RentalCategories.Counts.Select(k => new { Key = k, Name = k, Hint = (string?)"A count, not money" })),
+                .Concat(RentalCategories.Counts.Select(k => new { Key = k, Name = CountName(k), Hint = (string?)"A count, not money" })),
         };
     }
+
+    private static string CountName(string key) => key switch
+    {
+        RentalCategories.Weeks => "Weeks rented",
+        RentalCategories.DaysAvailable => "Days rented or available (holiday home)",
+        RentalCategories.DaysPrivate => "Days used privately",
+        _ => "Days owned in the year",
+    };
 
     private static async Task<object?> SaveRentalFigures(AgentCall c)
     {

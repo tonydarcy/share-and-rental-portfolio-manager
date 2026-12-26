@@ -3,6 +3,7 @@ using PortfolioManager.Core.Assets;
 using PortfolioManager.Core.Data;
 using PortfolioManager.Core.Debt;
 using PortfolioManager.Core.Inventory;
+using PortfolioManager.Core.Rentals;
 using PortfolioManager.Core.Tax;
 using PortfolioManager.Core.TaxWork;
 
@@ -15,12 +16,12 @@ public sealed record RegisterBalance(string Register, string AccountName, decima
 }
 
 /// <summary>
-/// Compares the lists kept beside the ledger (the Cash page, fixed assets, stock, term deposits, the rent ledger) with the
+/// Compares the lists kept beside the ledger (the Cash page, fixed assets, stock, term deposits) with the
 /// ledger accounts they describe, and finds amounts that reach one but not the other. Read only. Each difference
 /// becomes a Health check line with a link to where it is fixed; nothing is changed.
 /// </summary>
 public sealed class LedgerCrossCheckService(IDbConnectionFactory db, FixedAssetService assets, InventoryService stock,
-    FixedIncomeService fixedIncome, RentalService rentals)
+    FixedIncomeService fixedIncome, RentalService rentals, PropertyService propertyBook)
 {
     /// <summary>Differences smaller than this are rounding and aren't reported.</summary>
     public const decimal Tolerance = 1m;
@@ -74,13 +75,13 @@ public sealed class LedgerCrossCheckService(IDbConnectionFactory db, FixedAssetS
                 registers.Add(new RegisterBalance("Term deposits and bonds", acc.Name, g.Sum(h => h.FaceValue), acc.Balance));
         issues.AddRange(RegisterIssues(registers));
 
-        // Rent counted twice: the same month's rent in the rent ledger and on an agent statement
+        // Rent received recorded on the property page only reaches the schedule for a property without agent statements
         var current = FinancialYear.EndYearFor(today);
         var properties = await rentals.GetPropertiesAsync(portfolioId);
-        if (properties.Count > 0)
+        if (properties.Any(p => p.PayoutCode is not null))
         {
-            var dated = await rentals.GetDatedAsync(portfolioId, properties, FinancialYear.StartDate(current - 1), today);
-            issues.AddRange(DoubleRentIssues(dated, properties.ToDictionary(p => p.Id, p => p.Address)));
+            var book = await propertyBook.GetAsync(portfolioId);
+            issues.AddRange(RentLedgerOnlyIssues(properties, book.Tenancies, book.Payments, FinancialYear.StartDate(current - 1)));
         }
 
         // Bank lines coded straight to dividend or distribution income skip the payout records the tax reports read
@@ -107,7 +108,8 @@ public sealed class LedgerCrossCheckService(IDbConnectionFactory db, FixedAssetS
     public static IEnumerable<HealthIssue> CashIssues(IEnumerable<RegisterBalance> rows) =>
         rows.Where(r => Math.Abs(r.Difference) >= Tolerance).Select(r => new HealthIssue("Ledger",
             $"{r.AccountName}: the Cash page shows {r.RegisterAmount:C} but the ledger account shows {r.LedgerAmount:C} (difference {r.Difference:C}). "
-            + "Bank statement lines coded in Accounting change the ledger only, and cash added before switching to double entry may have no journal.",
+            + "Bank statement lines coded in Accounting, loan drawdowns and repayments, and journals entered by hand change the ledger but not "
+            + "the Cash page; cash added before switching to double entry may have no journal.",
             $"/Cash/Index?account={Uri.EscapeDataString(r.AccountName)}"));
 
     /// <summary>A line for each register total that differs from its ledger account.</summary>
@@ -122,14 +124,21 @@ public sealed class LedgerCrossCheckService(IDbConnectionFactory db, FixedAssetS
                 _ => "/Assets/Index",
             }));
 
-    /// <summary>Months where a property's rent is in both the rent ledger and an agent statement, so the schedule counts it twice.</summary>
-    public static IEnumerable<HealthIssue> DoubleRentIssues(IEnumerable<RentalDatedAmount> dated, IReadOnlyDictionary<int, string> addresses) =>
-        dated.Where(d => d.Category == RentalCategories.GrossRent && d.Amount > 0)
-            .GroupBy(d => (d.PropertyId, d.Date.Year, d.Date.Month))
-            .Where(g => g.Any(d => d.Source == "Rent ledger") && g.Any(d => d.Source == "Agent statement"))
+    /// <summary>
+    /// Rent recorded as received on the property page for a property that has a payout code. The schedule takes that
+    /// property's rent from its rental entries (agent statements and bank lines), so these payments only track arrears.
+    /// </summary>
+    public static IEnumerable<HealthIssue> RentLedgerOnlyIssues(IEnumerable<RentalProperty> properties, IEnumerable<Tenancy> tenancies,
+        IEnumerable<RentPayment> payments, DateOnly from)
+    {
+        var coded = properties.Where(p => p.PayoutCode is not null).ToDictionary(p => p.Id);
+        var tenancyProperty = tenancies.Where(t => coded.ContainsKey(t.PropertyId)).ToDictionary(t => t.Id, t => t.PropertyId);
+        return payments.Where(p => p.Paid >= from && tenancyProperty.ContainsKey(p.TenancyId))
+            .GroupBy(p => tenancyProperty[p.TenancyId])
             .Select(g => new HealthIssue("Rental",
-                $"{addresses.GetValueOrDefault(g.Key.PropertyId, "A property")}, {new DateOnly(g.Key.Year, g.Key.Month, 1):MMM yyyy}: rent is recorded as received "
-                + $"from the tenant ({g.Where(d => d.Source == "Rent ledger").Sum(d => d.Amount):C}) and on an agent statement "
-                + $"({g.Where(d => d.Source == "Agent statement").Sum(d => d.Amount):C}). The rental schedule adds both; delete one.",
-                $"/Rentals/Property?id={g.Key.PropertyId}", Serious: true));
+                $"{coded[g.Key].Address}: {g.Count()} rent payment{(g.Count() == 1 ? "" : "s")} ({g.Sum(p => p.Amount):C}) recorded on the property page "
+                + $"{(g.Count() == 1 ? "isn't" : "aren't")} on the rental schedule, because the property's rent comes from rental entries with code {coded[g.Key].PayoutCode}. "
+                + "They only track arrears. Record the rent as a rental entry (or code the bank deposit to the property) if it isn't there already.",
+                $"/Rentals/Property?id={g.Key}"));
+    }
 }
