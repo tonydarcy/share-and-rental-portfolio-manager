@@ -233,8 +233,11 @@
 @media (min-width: 1200px) and (max-width: 1399.98px) {
     .navbar-expand-xl .navbar-nav .nav-link { padding-left: .35rem; padding-right: .35rem; }
     .navbar-expand-xl .navbar-brand { font-size: 1.1rem; margin-right: .5rem; }
-    .pm-topbar .pm-goto { width: 10rem; }
+    .pm-topbar .pm-goto { width: 9rem; }
+    .pm-topbar .pm-brand-full { display: none; }
+    .pm-topbar .pm-brand-short { display: inline; }
 }
+.pm-brand-short { display: none; }
 
 /* Go to search results drop down under the box */
 .pm-goto { position: relative; }

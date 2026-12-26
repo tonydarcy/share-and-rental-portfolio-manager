@@ -9,13 +9,19 @@ using PortfolioManager.Web.Services;
 
 namespace PortfolioManager.Web.Pages.Trades;
 
-public class AddModel(CurrentPortfolio current, TradeService trades, CashService cash, FxRateService fx) : PageModel
+public class AddModel(CurrentPortfolio current, TradeService trades, TradesService stored, CashService cash, FxRateService fx) : PageModel
 {
     [BindProperty]
     public TradeForm Input { get; set; } = new();
 
+    /// <summary>The trade being changed, when the page was opened from Edit on the trades list.</summary>
+    [BindProperty(SupportsGet = true)]
+    public int? Id { get; set; }
+
     [TempData]
     public string? Success { get; set; }
+
+    public string? Problem { get; private set; }
 
     public PortfolioSummary? Portfolio { get; private set; }
     public string PortfolioCurrency { get; private set; } = "AUD";
@@ -39,6 +45,16 @@ public class AddModel(CurrentPortfolio current, TradeService trades, CashService
             Brokerage = brokerage ?? 0m,
             RecordCash = true,
         };
+        if (Id is { } id)
+        {
+            if (await stored.GetTradeAsync(Portfolio!.PortfolioId, id) is { } trade)
+                Input = TradeEdit.Merge(trade, await stored.GetTradeCashAsync(Portfolio.PortfolioId, id), new TradeChanges());
+            else
+            {
+                Problem = "That trade wasn't found in this portfolio.";
+                Id = null;
+            }
+        }
     }
 
     /// <summary>Shows the "record it anyway" box after a sale for more units than held.</summary>
@@ -64,8 +80,11 @@ public class AddModel(CurrentPortfolio current, TradeService trades, CashService
         var errors = result.Errors.ToList();
         if (result.Value is { } t && TradeEntry.CheckSettlementAccount(t, PortfolioCurrency, BankAccounts) is { } accountError)
             errors.Add(accountError);
+        var old = Id is { } editId ? await stored.GetTradeAsync(Portfolio!.PortfolioId, editId) : null;
+        if (Id is not null && old is null)
+            errors.Add(new FieldError(nameof(TradeForm.Code), "That trade wasn't found in this portfolio."));
         if (result.Value is { Type: TradeType.Sell } sale && TradeEntry.CheckOversell(sale,
-                await trades.GetUnitsHeldAsync(Portfolio!.PortfolioId, sale.Market, sale.Code, sale.Date), Input.SellMoreThanHeld) is { } oversell)
+                await trades.GetUnitsHeldAsync(Portfolio!.PortfolioId, sale.Market, sale.Code, sale.Date) + UnitsGivenBack(old, sale), Input.SellMoreThanHeld) is { } oversell)
         {
             errors.Add(oversell);
             ShowSellAnyway = true;
@@ -81,6 +100,18 @@ public class AddModel(CurrentPortfolio current, TradeService trades, CashService
         if (!ModelState.IsValid || result.Value is not { } trade || errors.Count > 0)
             return Page();
 
+        if (Id is { } changeId)
+        {
+            var saved = await stored.ReplaceTradeAsync(Portfolio!.PortfolioId, changeId, trade);
+            if (saved.Outcome != TradeEditOutcome.Saved)
+            {
+                ModelState.AddModelError(string.Empty, $"The trade wasn't changed. {saved.Reason ?? "It wasn't found."}");
+                return Page();
+            }
+            TempData["TradeMessage"] = $"Trade changed: {trade.TypeText.ToLowerInvariant()} of {trade.Quantity:#,##0.########} {trade.Code} on {trade.Date:d}. "
+                + "Its journals and cash were posted again.";
+            return RedirectToPage("/Trades/Index");
+        }
         await trades.AddAsync(Portfolio!.PortfolioId, trade);
 
         Success = $"{trade.TypeText} of {trade.Quantity:#,##0.########} {trade.Code} on {trade.Date:d} recorded"
@@ -91,6 +122,11 @@ public class AddModel(CurrentPortfolio current, TradeService trades, CashService
             + fxNote;
         return RedirectToPage();
     }
+
+    /// <summary>When a sale is being changed, the units it already sold count as held again.</summary>
+    private static decimal UnitsGivenBack(ShareTrade? old, NewTrade sale) =>
+        old is not null && old.Type == "Sell" && string.Equals(old.StockCode, sale.Code, StringComparison.OrdinalIgnoreCase)
+            ? Math.Abs((decimal)old.Quantity) : 0;
 
     private async Task<bool> LoadAsync()
     {

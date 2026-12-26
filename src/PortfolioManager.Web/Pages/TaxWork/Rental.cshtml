@@ -2,12 +2,12 @@
 @model RentalModel
 @using PortfolioManager.Core.TaxWork
 @{
-    ViewData["Title"] = "Rental properties";
+    ViewData["Title"] = "Rental figures and assets";
     var s = Model.Schedule;
 }
 
 <div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom">
-    <h1 class="h2 mb-0">Rental properties</h1>
+    <h1 class="h2 mb-0">Rental figures and assets</h1>
     <div class="d-flex gap-2 no-print">
         <a asp-page="/TaxWork/ReturnLabels" asp-route-fy="@Model.Year" class="btn btn-sm btn-outline-secondary">Return labels</a>
         <button type="button" class="btn btn-sm btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer"></i> Print / PDF</button>

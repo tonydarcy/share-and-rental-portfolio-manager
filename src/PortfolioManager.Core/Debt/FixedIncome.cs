@@ -30,7 +30,7 @@ public static class InterestFrequency
 
 /// <summary>A term deposit, bond or hybrid (tblFixedIncome). Interest is simple interest on the face value, actual days over 365.</summary>
 public sealed record FixedIncomeHolding(int Id, string Kind, string Name, string? ExchangeCode, string? StockCode, decimal FaceValue,
-    decimal RatePercent, DateOnly Start, DateOnly? Maturity, string Frequency, string? Comment)
+    decimal RatePercent, DateOnly Start, DateOnly? Maturity, string Frequency, string? Comment, int? AccountId = null)
 {
     public bool HeldOn(DateOnly d) => d >= Start && (Maturity is not { } m || d < m);
 }
@@ -119,7 +119,7 @@ public static class FixedIncomeCalc
 public sealed class FixedIncomeService(IDbConnectionFactory db)
 {
     private sealed record Row(int Id, string Kind, string Name, string? ExchangeCode, string? StockCode, double FaceValue, double RatePercent,
-        DateTime Start, DateTime? Maturity, string Frequency, string? Comment);
+        DateTime Start, DateTime? Maturity, string Frequency, string? Comment, int? AccountId);
 
     /// <summary>Empty until the migration has been run.</summary>
     public async Task<IReadOnlyList<FixedIncomeHolding>> GetAsync(int portfolioId)
@@ -127,19 +127,43 @@ public sealed class FixedIncomeService(IDbConnectionFactory db)
         await using var con = db.Create();
         try
         {
-            var rows = await con.QueryAsync<Row>("""
-                SELECT iFixedIncomeID AS Id, strKind AS Kind, strName AS Name, strStockExchangeCode AS ExchangeCode, strStockCode AS StockCode,
-                       dblFaceValue AS FaceValue, dblRatePercent AS RatePercent, CAST(dtmStart AS datetime) AS Start,
-                       CAST(dtmMaturity AS datetime) AS Maturity, strFrequency AS Frequency, strComment AS Comment
-                FROM tblFixedIncome WHERE iUserID = @portfolioId ORDER BY dtmMaturity, strName
-                """, new { portfolioId });
+            // iAccountID comes with 2026-12-26-term-deposit-ledger-account.sql; before it, every holding reads as unlinked
+            var account = HasAccountColumn ? "iAccountID" : "CAST(NULL AS int)";
+            IEnumerable<Row> rows;
+            try
+            {
+                rows = await con.QueryAsync<Row>(Select(account), new { portfolioId });
+            }
+            catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 207 && HasAccountColumn)
+            {
+                HasAccountColumn = false;
+                rows = await con.QueryAsync<Row>(Select("CAST(NULL AS int)"), new { portfolioId });
+            }
             return rows.Select(r => new FixedIncomeHolding(r.Id, r.Kind, r.Name, r.ExchangeCode, r.StockCode, (decimal)r.FaceValue,
-                (decimal)r.RatePercent, DateOnly.FromDateTime(r.Start), r.Maturity is { } m ? DateOnly.FromDateTime(m) : null, r.Frequency, r.Comment)).ToList();
+                (decimal)r.RatePercent, DateOnly.FromDateTime(r.Start), r.Maturity is { } m ? DateOnly.FromDateTime(m) : null, r.Frequency, r.Comment, r.AccountId)).ToList();
         }
         catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 208)
         {
             return [];
         }
+    }
+
+    /// <summary>False once a read finds the database hasn't had the term deposit account migration.</summary>
+    public static bool HasAccountColumn { get; private set; } = true;
+
+    private static string Select(string account) => $"""
+        SELECT iFixedIncomeID AS Id, strKind AS Kind, strName AS Name, strStockExchangeCode AS ExchangeCode, strStockCode AS StockCode,
+               dblFaceValue AS FaceValue, dblRatePercent AS RatePercent, CAST(dtmStart AS datetime) AS Start,
+               CAST(dtmMaturity AS datetime) AS Maturity, strFrequency AS Frequency, strComment AS Comment, {account} AS AccountId
+        FROM tblFixedIncome WHERE iUserID = @portfolioId ORDER BY dtmMaturity, strName
+        """;
+
+    /// <summary>Sets or clears the ledger asset account the holding is held in (uspSetFixedIncomeAccount).</summary>
+    public async Task<ProcResult> SetAccountAsync(int portfolioId, int id, int? accountId)
+    {
+        await using var con = db.Create();
+        return ProcResult.From(await con.ExecuteScalarAsync<string>("uspSetFixedIncomeAccount",
+            new { iUserID = portfolioId, iFixedIncomeID = id, iAccountID = accountId }, commandType: CommandType.StoredProcedure), "Success");
     }
 
     public async Task<ProcResult> SaveAsync(int portfolioId, FixedIncomeHolding h)

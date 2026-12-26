@@ -1,17 +1,27 @@
 @page
 @model PortfolioManager.Web.Pages.Cash.AddModel
 @{
-    ViewData["Title"] = "Add cash transaction";
+    var editing = Model.Id is not null;
+    ViewData["Title"] = editing ? "Change cash transaction" : "Add cash transaction";
 }
 
 <div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom">
-    <h1 class="h2 mb-0">Add cash transaction</h1>
+    <h1 class="h2 mb-0">@ViewData["Title"]</h1>
+    @if (editing)
+    {
+        <a asp-page="/Cash/Index" class="btn btn-sm btn-outline-secondary">Back to cash transactions</a>
+    }
 </div>
 
 @if (Model.Portfolio is null)
 {
     <div class="alert alert-info">You don't have access to any portfolios yet.</div>
     return;
+}
+
+@if (!string.IsNullOrEmpty(Model.Problem))
+{
+    <div class="alert alert-warning" role="alert">@Model.Problem</div>
 }
 
 @if (!string.IsNullOrEmpty(Model.Success))
@@ -81,7 +91,16 @@
                 </p>
             </div>
             <div class="card-footer bg-transparent">
-                <button type="submit" class="btn btn-primary"><i class="bi bi-plus-lg"></i> Add transaction</button>
+                @if (editing)
+                {
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> Save changes</button>
+                    <button type="submit" asp-page-handler="Delete" asp-route-id="@Model.Id" formnovalidate class="btn btn-outline-danger ms-2"
+                            onclick="return confirm('Delete this cash transaction and its journal?')"><i class="bi bi-trash"></i> Delete</button>
+                }
+                else
+                {
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-plus-lg"></i> Add transaction</button>
+                }
             </div>
         </form>
     </div>

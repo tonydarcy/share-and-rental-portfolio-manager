@@ -84,7 +84,9 @@ public sealed partial class AgentTools
 
         new("get_books_health_check", "Check the books for gaps",
             "Things that make the books look complete when they aren't: rental schedules where linked loans and recorded interest disagree, "
-            + "weeks rented missing, loans with nothing recorded, bank lines uncoded for over 30 days and bank feeds that didn't sync. Read only.",
+            + "weeks rented missing, rent counted twice (rent ledger and agent statement), loans with nothing recorded, bank lines uncoded for over "
+            + "30 days, bank feeds that didn't sync, bank lines coded straight to dividend income (missing from the tax reports), and registers that "
+            + "differ from their ledger accounts (Cash page balances, fixed assets, stock, term deposits). Read only; run it after a batch of changes.",
             false, new ToolSchema().Portfolio().Build(),
             async c => await c.Service<BooksHealthCheckService>().CheckAsync(c.PortfolioId, DateOnly.FromDateTime(DateTime.Today))),
     ];

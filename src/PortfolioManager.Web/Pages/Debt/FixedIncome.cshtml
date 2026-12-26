@@ -117,6 +117,20 @@
             <div class="col-sm-6 col-md-2"><label class="form-label small mb-0" asp-for="Input.Maturity">Maturity</label><input class="form-control" asp-for="Input.Maturity" type="date" asp-format="{0:yyyy-MM-dd}" /></div>
             <div class="col-sm-6 col-md-3"><label class="form-label small mb-0" asp-for="Input.Frequency">Interest paid</label>
                 <select class="form-select" asp-for="Input.Frequency">@foreach (var f in InterestFrequency.All) { <option value="@f">@InterestFrequency.Text(f)</option> }</select></div>
+            @if (Model.AssetAccounts.Count > 0)
+            {
+                <div class="col-md-6">
+                    <label class="form-label small mb-0" asp-for="Input.AccountId">Ledger account it's held in</label>
+                    <select class="form-select" asp-for="Input.AccountId">
+                        <option value="">Not linked</option>
+                        @foreach (var a in Model.AssetAccounts)
+                        {
+                            <option value="@a.AccountId">@a.Number @a.Name</option>
+                        }
+                    </select>
+                    <div class="form-text">Code the bank lines that open and close it to this account. The Health check then compares it with the amount here.</div>
+                </div>
+            }
             <div class="col-12"><label class="form-label small mb-0" asp-for="Input.Comment">Note</label><input class="form-control" asp-for="Input.Comment" maxlength="500" /></div>
         </div>
         <button class="btn btn-primary mt-3">Save</button>

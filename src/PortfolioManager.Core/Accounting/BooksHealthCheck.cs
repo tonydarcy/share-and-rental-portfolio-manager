@@ -9,10 +9,12 @@ public sealed record HealthIssue(string Area, string Message, string Link, bool 
 
 /// <summary>
 /// Looks for gaps that make the books look complete when they aren't: rental schedules that disagree with linked loans,
-/// weeks rented not entered, loans with nothing recorded, old uncoded bank lines and bank feeds that didn't sync.
+/// weeks rented not entered, loans with nothing recorded, old uncoded bank lines, bank feeds that didn't sync, and
+/// registers that disagree with their ledger accounts (<see cref="LedgerCrossCheckService"/>).
 /// Read only.
 /// </summary>
-public sealed class BooksHealthCheckService(RentalService rentals, Debt.LoanService loans, BankImportService imports, BankFeedService feeds)
+public sealed class BooksHealthCheckService(RentalService rentals, Debt.LoanService loans, BankImportService imports, BankFeedService feeds,
+    LedgerCrossCheckService ledger)
 {
     /// <summary>Uncoded bank lines older than this many days are reported.</summary>
     public const int OldLineDays = 30;
@@ -35,6 +37,7 @@ public sealed class BooksHealthCheckService(RentalService rentals, Debt.LoanServ
 
         if (await feeds.GetConnectionAsync(portfolioId) is { } feed)
             issues.AddRange(FeedIssues(feed));
+        issues.AddRange(await ledger.CheckAsync(portfolioId, today));
         return issues;
     }
 

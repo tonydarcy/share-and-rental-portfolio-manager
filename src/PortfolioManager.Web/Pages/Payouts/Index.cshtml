@@ -1,7 +1,7 @@
 @page
 @model PortfolioManager.Web.Pages.Payouts.IndexModel
 @{
-    ViewData["Title"] = "Payouts";
+    ViewData["Title"] = "Dividends and distributions";
     var t = Model.Summary.Total;
     var anyRental = Model.Summary.Payouts.Any(p => p.IsRental);
     // Franked, unfranked and franking credits are Australian; elsewhere dividends are one column
@@ -9,7 +9,7 @@
 }
 
 <div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom">
-    <h1 class="h2 mb-0">Payouts</h1>
+    <h1 class="h2 mb-0">Dividends and distributions</h1>
     <div class="d-flex gap-2">
         <a asp-page="/Payouts/Add" class="btn btn-sm btn-primary"><i class="bi bi-plus-lg"></i> Add payout</a>
         <a asp-page="/Payouts/AddRental" class="btn btn-sm btn-outline-primary"><i class="bi bi-plus-lg"></i> Add rental payout</a>

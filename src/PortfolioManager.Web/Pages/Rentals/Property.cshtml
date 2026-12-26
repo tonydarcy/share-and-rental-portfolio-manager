@@ -27,7 +27,7 @@
         <div class="text-muted">@p.OwnershipPct.ToString("0.##")% yours@(p.FirstEarned is { } fe ? $" · first rented {fe:d MMM yyyy}" : "")@(p.Active ? "" : " · no longer rented")</div>
     </div>
     <div class="d-flex gap-2 no-print">
-        <a asp-page="/TaxWork/Rental" class="btn btn-sm btn-outline-secondary">Yearly figures and assets</a>
+        <a asp-page="/TaxWork/Rental" class="btn btn-sm btn-outline-secondary">Rental figures and assets</a>
         <a asp-page="/Rentals/Statement" asp-route-id="@p.Id" class="btn btn-sm btn-outline-secondary">Income and expenses</a>
     </div>
 </div>
@@ -67,7 +67,7 @@
             <div class="col-3"><label class="form-label small mb-1">Share %</label><input name="Line.Amount" type="number" step="0.01" min="0.01" max="100" class="form-control form-control-sm" required /></div>
             <div class="col-3"><button type="submit" class="btn btn-sm btn-outline-primary">Add owner</button></div>
         </form>
-        <div class="form-text">Each owner gets their own column on the <a asp-page="/Rentals/Schedule">rental schedule</a>. Change your own share on <a asp-page="/TaxWork/Rental">Yearly figures and assets</a>.</div>
+        <div class="form-text">Each owner gets their own column on the <a asp-page="/Rentals/Schedule">rental schedule</a>. Change your own share on <a asp-page="/TaxWork/Rental">Rental figures and assets</a>.</div>
     </div>
 </div>
 
@@ -322,7 +322,7 @@
     <div class="card-header fw-bold">Loans</div>
     <div class="card-body">
         <p class="small text-muted">Link the loans used for this property. Their interest then becomes the property's interest on the schedule (label 21Q), replacing any interest
-            entered or on agent statements. Set the deductible percentage on <a asp-page="/Debt/Loans">Margin and investment loans</a> for a mixed-purpose loan, and record
+            entered or on agent statements. Set the deductible percentage on <a asp-page="/Debt/Loans">Loans</a> for a mixed-purpose loan, and record
             private redraws there as "Private redraw" so their share of the interest is left out.</p>
         @if (Model.Loans.Count == 0) { <p class="small">No loans yet. <a asp-page="/Debt/Loans">Add one</a> first.</p> }
         else
@@ -376,7 +376,7 @@
             @if (sr.AbsenceCapped) { <div class="alert alert-warning small">The days away were cut to six years, the longest a rented home can still be treated as the main residence.</div> }
             <p class="small text-muted">This goes into the <a asp-page="/Reports/CapitalGains" asp-route-fy="@FinancialYear.EndYearFor(sr.Sale.Contract)">capital gains report</a> for
                 @FinancialYear.Label(FinancialYear.EndYearFor(sr.Sale.Contract)) (the year of the contract), where losses and the discount are applied. Balancing adjustments on the
-                depreciating assets go on the rental schedule when you enter each one's disposal date and the amount it went for on <a asp-page="/TaxWork/Rental">Yearly figures and assets</a>.</p>
+                depreciating assets go on the rental schedule when you enter each one's disposal date and the amount it went for on <a asp-page="/TaxWork/Rental">Rental figures and assets</a>.</p>
         }
         @{ var s = Model.SavedSale; }
         <details open="@(s is null ? null : "open")" class="no-print">

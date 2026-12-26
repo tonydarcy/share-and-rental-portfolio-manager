@@ -18,7 +18,7 @@
 <p class="text-muted small">For the whole property, before the owner's share and any private use. @FinancialYear.Label(Model.Year) and the
     @(DepreciationModel.YearsShown - 1) years after it, projected from the assets as they are now (like a quantity surveyor's report). Assets in the
     low-value pool are written off at 18.75% in their first year and 37.5% of what's left each year after. Add or change assets on
-    <a asp-page="/TaxWork/Rental" asp-route-fy="@Model.Year">Yearly figures and assets</a>.</p>
+    <a asp-page="/TaxWork/Rental" asp-route-fy="@Model.Year">Rental figures and assets</a>.</p>
 @if (Model.Properties.Count == 0)
 {
     <div class="alert alert-info">No depreciating assets or capital works have been entered.</div>

@@ -1,18 +1,35 @@
 @page
 @model PortfolioManager.Web.Pages.Trades.AddModel
 @{
-    ViewData["Title"] = "Add trade";
+    var editing = Model.Id is not null;
+    ViewData["Title"] = editing ? "Change trade" : "Add trade";
 }
 
 <div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom">
-    <h1 class="h2 mb-0">Add trade</h1>
-    <a asp-page="/Holdings" class="btn btn-sm btn-outline-secondary">Back to holdings</a>
+    <h1 class="h2 mb-0">@ViewData["Title"]</h1>
+    @if (editing)
+    {
+        <a asp-page="/Trades/Index" class="btn btn-sm btn-outline-secondary">Back to share trades</a>
+    }
+    else
+    {
+        <a asp-page="/Holdings" class="btn btn-sm btn-outline-secondary">Back to holdings</a>
+    }
 </div>
 
 @if (Model.Portfolio is null)
 {
     <div class="alert alert-info">You don't have access to any portfolios yet.</div>
     return;
+}
+
+@if (Model.Problem is not null)
+{
+    <div class="alert alert-warning" role="alert">@Model.Problem</div>
+}
+@if (editing)
+{
+    <div class="alert alert-info small" role="note">Saving deletes the trade and records it again, so its journals, cash and capital gains are worked out afresh. It gets a new trade number.</div>
 }
 
 @if (!string.IsNullOrEmpty(Model.Success))
@@ -174,7 +191,14 @@
                 </fieldset>
             </div>
             <div class="card-footer bg-transparent">
-                <button type="submit" class="btn btn-primary"><i class="bi bi-plus-lg"></i> Add trade</button>
+                @if (editing)
+                {
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> Save changes</button>
+                }
+                else
+                {
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-plus-lg"></i> Add trade</button>
+                }
             </div>
         </form>
     </div>

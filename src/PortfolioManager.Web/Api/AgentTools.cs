@@ -28,7 +28,7 @@ public sealed partial class AgentTools
 
     public AgentTools()
     {
-        All = [.. Build(), .. BuildBooks(), .. BuildBankCoding(), .. BuildBasAndExport(), .. BuildProperty(), .. BuildAccounts(), .. BuildBankFeeds(), .. BuildMobile(), .. BuildMoney(), .. BuildLedgerTools()];
+        All = [.. Build(), .. BuildBooks(), .. BuildBankCoding(), .. BuildBasAndExport(), .. BuildProperty(), .. BuildAccounts(), .. BuildBankFeeds(), .. BuildMobile(), .. BuildMoney(), .. BuildLedgerTools(), .. BuildRegisters()];
         _byName = All.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
     }
 

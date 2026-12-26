@@ -13,6 +13,10 @@
 {
     <div class="alert alert-success">@Model.Message</div>
 }
+@if (TempData["TradeMessage"] is string tradeMessage)
+{
+    <div class="alert alert-success">@tradeMessage</div>
+}
 
 @if (Model.Portfolio is null)
 {
@@ -94,6 +98,9 @@
                             }
                             <a asp-page="/Attachments/Index" asp-route-kind="Trade" asp-route-target="@t.TradeId" class="btn btn-sm btn-outline-secondary" title="Contract notes and other files">
                                 <i class="bi bi-paperclip"></i><span class="visually-hidden">Attachments</span>
+                            </a>
+                            <a asp-page="./Add" asp-route-id="@t.TradeId" class="btn btn-sm btn-outline-secondary" title="Change trade @t.TradeId">
+                                <i class="bi bi-pencil"></i><span class="visually-hidden">Edit</span>
                             </a>
                             <a asp-page="./Delete" asp-route-id="@t.TradeId" class="btn btn-sm btn-outline-danger" title="Delete trade @t.TradeId">
                                 <i class="bi bi-trash"></i><span class="visually-hidden">Delete</span>

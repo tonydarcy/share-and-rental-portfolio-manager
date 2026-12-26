@@ -220,7 +220,7 @@ public class PropertyModel(CurrentPortfolio current, RentalService rentals, Prop
             return Back("maintenance", ProcResult.Failed("That job was not found."), "");
         var r = await rentals.SaveAssetAsync(Portfolio!.PortfolioId, new RentalAsset(0, job.PropertyId, RentalAssetKinds.Building, job.Description, job.Done,
             job.Cost, null, null, 2.5m, null));
-        return Back("maintenance", r, "Added as capital works at 2.5% a year. Change it on Yearly figures and assets if a depreciating asset part should be split out.");
+        return Back("maintenance", r, "Added as capital works at 2.5% a year. Change it on Rental figures and assets if a depreciating asset part should be split out.");
     }
 
     /// <summary>Splits a capital job: the parts named become depreciating assets, the rest capital works at 2.5%.</summary>
@@ -241,7 +241,7 @@ public class PropertyModel(CurrentPortfolio current, RentalService rentals, Prop
             if (!r.Ok)
                 return Back("maintenance", r, "");
         }
-        return Back("maintenance", ProcResult.Success(), $"Split into {assets.Count} asset{(assets.Count == 1 ? "" : "s")}. See them on Yearly figures and assets.");
+        return Back("maintenance", ProcResult.Success(), $"Split into {assets.Count} asset{(assets.Count == 1 ? "" : "s")}. See them on Rental figures and assets.");
     }
 
     public async Task<IActionResult> OnPostInspectionAsync()
