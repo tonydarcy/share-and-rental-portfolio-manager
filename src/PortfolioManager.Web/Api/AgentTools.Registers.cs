@@ -37,7 +37,10 @@ public sealed partial class AgentTools
                 .Number("limit", "Credit limit")
                 .Date("opened", "When the loan started (default today)")
                 .Int("ledgerAccountId", "Liability account its balance is read from (0 to clear)")
-                .Int("interestAccountId", "Expense account its interest is coded to (0 to clear)")
+                .Int("interestAccountId", "Expense account its interest is coded to (0 to clear); loans may share one")
+                .String("status", "Open or Closed. Closing hides the loan and changes no figures", choices: ["Open", "Closed"])
+                .Date("closedDate", "When it was paid out or refinanced (with status Closed; default today)")
+                .Int("refinancedToLoanId", "The loan that replaced it, from list_loans (0 to clear)")
                 .String("comment", "Note to keep with the loan").Build(),
             SaveLoan),
 
@@ -268,6 +271,20 @@ public sealed partial class AgentTools
         var saved = await service.SaveAsync(c.PortfolioId, loan, withAccounts);
         if (!saved.Ok)
             throw new AgentToolException(400, saved.Error!);
+        var status = c.String("status");
+        var closed = status switch
+        {
+            "Closed" => c.Date("closedDate") ?? stored?.Closed ?? DateOnly.FromDateTime(DateTime.Today),
+            "Open" => null,
+            _ => c.Date("closedDate") ?? stored?.Closed,
+        };
+        var refinancedTo = IdOrClear(c, "refinancedToLoanId", stored?.RefinancedToId);
+        if (closed != stored?.Closed || refinancedTo != stored?.RefinancedToId)
+        {
+            var set = await service.SetStatusAsync(c.PortfolioId, id != 0 ? id : saved.Id ?? 0, closed, refinancedTo);
+            if (!set.Ok)
+                throw new AgentToolException(400, set.Error!);
+        }
         return new
         {
             Message = (stored is null ? "Added the loan." : "Updated the loan.")
@@ -456,7 +473,8 @@ public sealed partial class AgentTools
             FinancialYear = FinancialYear.Label(year),
             Typed = py?.Amounts ?? new Dictionary<string, decimal>(),
             FromLinkedRecords = py?.Linked ?? new Dictionary<string, decimal>(),
-            LinkedLoanInterest = py?.LoanInterest,
+            LinkedLoanInterestAdded = py?.LoanInterest,
+            LinkedLoanInterestAll = py?.LoanInterestAll,
             Assets = py?.Assets.Select(a => new
             {
                 AssetId = a.Asset.Id, a.Asset.Kind, a.Asset.Description, a.Asset.Start, a.Asset.Cost, a.Asset.LifeYears, a.Asset.Method, a.Asset.Rate,

@@ -24,6 +24,8 @@ public class LoansModel(CurrentPortfolio current, LoanService loans, HoldingsSer
         public string? Comment { get; set; }
         public int? AccountId { get; set; }
         public int? InterestAccountId { get; set; }
+        public DateOnly? Closed { get; set; }
+        public int? RefinancedToId { get; set; }
     }
 
     public sealed class EntryForm
@@ -39,6 +41,7 @@ public class LoansModel(CurrentPortfolio current, LoanService loans, HoldingsSer
     [BindProperty] public EntryForm Entry { get; set; } = new();
     [BindProperty(SupportsGet = true)] public int? Fy { get; set; }
     [BindProperty(SupportsGet = true)] public int? Edit { get; set; }
+    [BindProperty(SupportsGet = true)] public bool ShowClosed { get; set; }
 
     /// <summary>A ledger account to start a new loan from (the "Found in your ledger" list).</summary>
     [BindProperty(SupportsGet = true)] public int? FromAccount { get; set; }
@@ -58,6 +61,20 @@ public class LoansModel(CurrentPortfolio current, LoanService loans, HoldingsSer
     public IReadOnlyList<LoanLedgerAccount> Unlinked =>
         Accounts.Where(a => a.Type == "Liability" && a.Balance != 0 && Report.Loans.All(l => l.Loan.AccountId != a.Id)).ToList();
 
+    /// <summary>
+    /// Closed loans are hidden unless asked for, except in a past year that ended before they closed (their history stays).
+    /// Totals still include them, so report figures never change by hiding a row.
+    /// </summary>
+    public bool Hidden(Loan l) => !ShowClosed && l.Closed is { } c
+        && c <= (FinancialYear.EndDate(Year) < DateOnly.FromDateTime(DateTime.Today) ? FinancialYear.EndDate(Year) : DateOnly.FromDateTime(DateTime.Today));
+
+    public IReadOnlyList<LoanYear> Visible => Report.Loans.Where(l => !Hidden(l.Loan)).ToList();
+
+    /// <summary>Open loans with nothing owed and no activity for 60 days, which could be closed.</summary>
+    public bool CouldClose(Loan l) => LoanStatusCheck.SuggestClose(l, Entries, DateOnly.FromDateTime(DateTime.Today));
+
+    public string? ClosedWarning(Loan l) => LoanStatusCheck.ClosedWarning(l, Entries, DateOnly.FromDateTime(DateTime.Today));
+
     public string AccountName(int? id) => Accounts.FirstOrDefault(a => a.Id == id)?.Display ?? "";
 
     public async Task OnGetAsync()
@@ -69,6 +86,7 @@ public class LoansModel(CurrentPortfolio current, LoanService loans, HoldingsSer
             {
                 Id = l.Id, Name = l.Name, Lender = l.Lender, Kind = l.Kind, RatePercent = l.RatePercent, DeductiblePercent = l.DeductiblePercent,
                 Limit = l.Limit, Opened = l.Opened, Comment = l.Comment, AccountId = l.AccountId, InterestAccountId = l.InterestAccountId,
+                Closed = l.Closed, RefinancedToId = l.RefinancedToId,
             };
         else if (FromAccount is { } a && Unlinked.FirstOrDefault(x => x.Id == a) is { } account)
             Input = new LoanForm { Name = account.Name, Kind = LoanKinds.Investment, AccountId = account.Id };
@@ -95,12 +113,15 @@ public class LoansModel(CurrentPortfolio current, LoanService loans, HoldingsSer
         try
         {
             var saved = await loans.SaveAsync(Portfolio!.PortfolioId, loan with { AccountId = i.AccountId, InterestAccountId = i.InterestAccountId }, withAccounts);
-            return Done(saved, $"{loan.Name} is saved." + (withAccounts && i.AccountId is not null ? " Its balance now comes from the ledger." : ""));
+            if (saved.Ok && (old?.Closed != i.Closed || (i.Closed is not null && old?.RefinancedToId != i.RefinancedToId)))
+                saved = await loans.SetStatusAsync(Portfolio.PortfolioId, i.Id != 0 ? i.Id : saved.Id ?? 0, i.Closed, i.RefinancedToId);
+            return Done(saved, $"{loan.Name} is saved." + (withAccounts && i.AccountId is not null ? " Its balance now comes from the ledger." : "")
+                + (i.Closed is not null && old?.Closed is null ? " It is now closed and hidden; tick Show closed to see it." : ""));
         }
         catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 2812)
         {
             // The ledger accounts need 2026-11-07-loan-ledger-accounts.sql; nothing was saved
-            Message = "The ledger accounts need the 2026-11-07-loan-ledger-accounts.sql migration first. Nothing was saved.";
+            Message = "This needs the latest database migrations (2026-11-07-loan-ledger-accounts.sql and 2026-12-26-02-loan-interest-and-status.sql). Some changes may not have been saved.";
             return RedirectToPage(new { fy = Fy });
         }
     }
@@ -135,7 +156,7 @@ public class LoansModel(CurrentPortfolio current, LoanService loans, HoldingsSer
     private IActionResult Done(Core.Data.ProcResult r, string ok)
     {
         Message = r.Ok ? ok : r.Error;
-        return RedirectToPage(new { fy = Fy });
+        return RedirectToPage(new { fy = Fy, showClosed = ShowClosed ? true : (bool?)null });
     }
 
     private async Task<bool> LoadAsync()

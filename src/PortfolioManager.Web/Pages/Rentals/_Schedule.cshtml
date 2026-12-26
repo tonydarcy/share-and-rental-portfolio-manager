@@ -14,7 +14,7 @@
                 Weeks rented this year: @if (py.WeeksMissing) { <span class="text-danger">not entered, add it on the property's amounts</span> } else { @py.Weeks.ToString("0") } &middot;
                 Your share: @p.OwnershipPct.ToString("0.##")%
                 @if (py.PrivateUseFactor < 1) { <text>&middot; Expenses claimed at @py.PrivateUseFactor.ToString("P1") for private use</text> }
-                @if (py.InterestFromLoans) { <text>&middot; Interest from the linked loans</text> }
+                @if (py.InterestFromLoans) { <text>&middot; Interest includes @py.LoanInterest!.Value.ToString("C") from the linked loans</text> }
             </div>
             @if (py.InterestWarning is { } warn) { <div class="alert alert-warning small py-1 px-2 mt-2 mb-0">@warn</div> }
         </div>

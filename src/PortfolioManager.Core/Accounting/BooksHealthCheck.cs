@@ -31,7 +31,7 @@ public sealed class BooksHealthCheckService(RentalService rentals, Debt.LoanServ
 
         var (allLoans, entries) = await loans.GetAsync(portfolioId);
         var links = await rentals.GetLoanLinksAsync(portfolioId);
-        issues.AddRange(LoanIssues(allLoans, entries, links));
+        issues.AddRange(LoanIssues(allLoans, entries, links, today));
 
         issues.AddRange(BankLineIssues(await imports.GetUnallocatedAsync(portfolioId), today));
 
@@ -52,16 +52,41 @@ public sealed class BooksHealthCheckService(RentalService rentals, Debt.LoanServ
         }
     }
 
-    public static IEnumerable<HealthIssue> LoanIssues(IReadOnlyList<Debt.Loan> allLoans, IReadOnlyList<Debt.LoanEntry> entries, IReadOnlyDictionary<int, int> links)
+    /// <summary>An open loan that owes money but has had no interest for this many days is reported.</summary>
+    public const int NoInterestDays = 45;
+
+    public static IEnumerable<HealthIssue> LoanIssues(IReadOnlyList<Debt.Loan> allLoans, IReadOnlyList<Debt.LoanEntry> entries, IReadOnlyDictionary<int, int> links,
+        DateOnly today)
     {
         foreach (var l in allLoans)
         {
-            var hasEntries = entries.Any(e => e.LoanId == l.Id);
-            if (!hasEntries)
+            // Closed loans are only checked for activity after they closed
+            if (l.IsClosed)
+            {
+                if (Debt.LoanStatusCheck.ClosedWarning(l, entries, today) is { } warn)
+                    yield return new HealthIssue("Loans", $"{l.Name} {warn}", "/Debt/Loans?showClosed=true");
+                continue;
+            }
+            var mine = entries.Where(e => e.LoanId == l.Id).ToList();
+            if (mine.Count == 0)
+            {
                 yield return new HealthIssue("Loans", $"{l.Name}: nothing is recorded on this loan (no drawdown, interest or repayments)"
                     + (links.ContainsKey(l.Id) ? ", but it is linked to a rental property." : "."), "/Debt/Loans", Serious: links.ContainsKey(l.Id));
-            else if (links.ContainsKey(l.Id) && l.InterestAccountId is null && !entries.Any(e => e.LoanId == l.Id && Debt.LoanEntryKinds.IsInterest(e.Kind)))
-                yield return new HealthIssue("Loans", $"{l.Name}: linked to a rental property but has no interest account or interest entries, so the property's recorded interest is used.", "/Debt/Loans");
+                continue;
+            }
+            if (Debt.LoanStatusCheck.SuggestClose(l, entries, today))
+            {
+                yield return new HealthIssue("Loans", $"{l.Name}: nothing is owed and nothing has happened on it since "
+                    + $"{Debt.LoanStatusCheck.LastActivity(l, entries):d MMM yyyy}. If it has been paid out or refinanced, close it on the Loans page.", $"/Debt/Loans?edit={l.Id}");
+                continue;
+            }
+            var owed = Debt.LoanStatusCheck.Balance(l, entries, today);
+            var lastInterest = mine.Where(e => Debt.LoanEntryKinds.IsInterest(e.Kind) && e.Amount > 0).Select(e => (DateOnly?)e.Date).Max();
+            var since = lastInterest ?? mine.Min(e => e.Date);
+            if (owed != 0 && since < today.AddDays(-NoInterestDays))
+                yield return new HealthIssue("Loans", $"{l.Name}: {owed:C} is owed but no interest has been recorded on it "
+                    + (lastInterest is null ? $"since its first entry on {since:d MMM yyyy}" : $"since {since:d MMM yyyy}")
+                    + ". Check the interest lines in its account are coded.", "/Accounting/Unallocated", Serious: true);
         }
     }
 
