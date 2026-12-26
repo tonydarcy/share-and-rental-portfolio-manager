@@ -794,6 +794,9 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
   and amount they had when ticked (`tblBankReconciliationLine.dtmDate`, `dblAmount`, filled by trigger
   `trgBankReconciliationLineSnapshot`; existing ones are filled from today's values), and `tblBankReconciliation.strCompletedBy`
   records who finished it (`uspSetBankReconciliationUser`). Run after `-02`.
+- `2026-12-26-04-health-check-dismissals.sql`: health check items can be dismissed with a reason
+  (`tblHealthCheckDismissals`, `uspDismissHealthIssue`, `uspRestoreHealthIssue`); a dismissed item comes back when its
+  amount changes. Until it is run, nothing can be dismissed. Run after `-03`.
 - `2026-12-26-term-deposit-ledger-account.sql`: adds `tblFixedIncome.iAccountID` and `uspSetFixedIncomeAccount`, so a
   term deposit or bond can name the ledger asset account its money sits in. The Health check then compares the face value
   held with that account. Until it is run, the account picker on Term deposits and bonds is hidden.

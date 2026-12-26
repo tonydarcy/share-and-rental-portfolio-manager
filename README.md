@@ -76,6 +76,11 @@ Live site: https://app.shareportfoliomanager.com. You can use it there, or run y
   to 5 excluded NOT words, amount ranges, active/paused toggle, shared Practice rules across your portfolios,
   automated conflict diagnostics, a live "Which rule would fire?" tester, and preview-before-apply), 1-click safe
   batch undo across Web and MCP, and bank reconciliation. Bank allocation and journals have phone layouts.
+- A books health check (Accounting > Ledger > Health check, and in the connector) that prompts a review, with the amount
+  and a link to fix each item: deductions claimed last year but not this year, clearing and suspense accounts not at
+  nil, loans without interest, paid-out loans to close, broken or overdue reconciliations, bank accounts with no feed
+  or reconciliation, no lock date after a finished year, uncoded lines and pages that disagree with the ledger. Items
+  can be dismissed with a reason and come back if their amount changes.
 - Bank reconciliation for every bank, card and loan account, including ones with only PDF statements: tick lines
   one by one, or check the ledger against a statement's closing balance and reconcile in one step when it agrees to
   the cent. Cards and loans show the amount owed. When it doesn't agree, it lists uncoded lines, entries that didn't

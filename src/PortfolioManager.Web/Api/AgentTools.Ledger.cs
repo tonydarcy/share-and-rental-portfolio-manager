@@ -86,12 +86,40 @@ public sealed partial class AgentTools
             async c => await c.Service<LockedPeriodService>().GetAsync(c.PortfolioId)),
 
         new("get_books_health_check", "Check the books for gaps",
-            "Things that make the books look complete when they aren't: rental schedules where linked loans and recorded interest disagree, "
-            + "weeks rented missing, rent counted twice (rent ledger and agent statement), loans with nothing recorded, bank lines uncoded for over "
-            + "30 days, bank feeds that didn't sync, bank lines coded straight to dividend income (missing from the tax reports), and registers that "
-            + "differ from their ledger accounts (Cash page balances, fixed assets, stock, term deposits). Read only; run it after a batch of changes.",
+            "Things worth a review, each with what's wrong, the amount, a link to the page that fixes it, whether it's serious, and a key: rental "
+            + "schedules (interest, weeks rented, depreciation, capital works or borrowing expenses claimed last year but not this year), loans "
+            + "(nothing recorded, no interest for 45 days, paid out and could be closed, closed but active), clearing and suspense accounts not at nil, "
+            + "unamortised borrowing costs after a loan closed, broken or overdue bank reconciliations, bank accounts with no feed or reconciliation, "
+            + "no lock date after a finished year, uncoded bank lines, failed feeds, and registers that differ from the ledger. Dismissed items are "
+            + "listed apart with their reason; they come back when their amount changes. Read only.",
             false, new ToolSchema().Portfolio().Build(),
-            async c => await c.Service<BooksHealthCheckService>().CheckAsync(c.PortfolioId, DateOnly.FromDateTime(DateTime.Today))),
+            async c =>
+            {
+                var r = await c.Service<BooksHealthCheckService>().ReportAsync(c.PortfolioId, DateOnly.FromDateTime(DateTime.Today));
+                return new
+                {
+                    Issues = r.Issues.Select(i => new { i.Area, i.Message, i.Link, i.Serious, i.Amount, Key = i.DismissKey }),
+                    Dismissed = r.Dismissed.Select(x => new { x.Issue.Area, x.Issue.Message, x.Issue.Amount, Key = x.Issue.DismissKey, x.Dismissal.Reason, x.Dismissal.By, x.Dismissal.When }),
+                };
+            }),
+
+        new("dismiss_health_check_item", "Dismiss or bring back a health check item",
+            "Dismisses an item on get_books_health_check with a reason (it comes back if its amount changes), or brings a dismissed one back "
+            + "with restore true. Only dismiss what the person has said is fine.",
+            true, new ToolSchema().Portfolio()
+                .String("key", "The item's key, from get_books_health_check", required: true)
+                .String("reason", "Why it's fine (required to dismiss)")
+                .Bool("restore", "Bring a dismissed item back instead (default false)").Build(),
+            async c =>
+            {
+                var service = c.Service<BooksHealthCheckService>();
+                var key = c.String("key") ?? throw new AgentToolException(400, "key is required.");
+                if (c.Bool("restore", false))
+                    return Done(await service.RestoreAsync(c.PortfolioId, key), "Brought back.");
+                return Done(await service.DismissAsync(c.PortfolioId, key, c.String("reason") ?? "",
+                    string.IsNullOrWhiteSpace(c.Caller.Email) ? c.Caller.KeyName : c.Caller.Email, DateOnly.FromDateTime(DateTime.Today)),
+                    "Dismissed. It comes back if its amount changes.");
+            }),
     ];
 
     private static async Task<object?> ListAccountTransactions(AgentCall c)

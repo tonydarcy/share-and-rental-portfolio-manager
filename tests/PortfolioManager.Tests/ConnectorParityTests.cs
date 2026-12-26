@@ -50,6 +50,7 @@ public class ConnectorParityTests
             ["Accounting/Currency"] = ([], Gap, "foreign currency accounts"),
             ["Accounting/Export"] = (Tools("preview_handiledger_export"), Gap, "sending to Xero or MYOB needs the person's own sign-in"),
             ["Accounting/FxRevaluation"] = ([], Gap, "year-end FX revaluation"),
+            ["Accounting/HealthCheck"] = (Tools("get_books_health_check", "dismiss_health_check_item"), null, null),
             ["Accounting/ImportHistory"] = (Tools("list_undo_batches", "undo_batch"), null, null),
             ["Accounting/Journal"] = (Tools("get_journal", "delete_journal"), Gap, "reverse a journal"),
             ["Accounting/JournalEntry"] = (Tools("save_journal"), null, null),
