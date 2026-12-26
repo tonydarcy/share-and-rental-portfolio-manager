@@ -135,6 +135,7 @@ public class ConnectorParityTests
             ["Portfolio/Sharing"] = ([], SiteOnly, "who can see a portfolio is a person's decision"),
 
             // Property
+            ["Rentals/Ledger"] = (Tools("get_property_profit_and_loss", "check_rental_ledger", "list_rental_category_accounts", "save_rental_category_account", "move_rental_expenses"), null, null),
             ["Rentals/Property"] = (Tools("get_property_records", "save_rental_property", "save_tenancy", "add_rent_payment", "delete_rent_payment", "save_maintenance_job", "delete_maintenance_job", "link_loan_to_property"), Gap, "tenant bills, inspections, compliance, co-owners and the sale"),
             ["TaxWork/Rental"] = (Tools("get_rental_figures", "save_rental_figures", "save_rental_asset", "delete_rental_asset", "save_rental_property"), null, null),
 

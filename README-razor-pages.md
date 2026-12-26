@@ -797,6 +797,10 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
 - `2026-12-26-04-health-check-dismissals.sql`: health check items can be dismissed with a reason
   (`tblHealthCheckDismissals`, `uspDismissHealthIssue`, `uspRestoreHealthIssue`); a dismissed item comes back when its
   amount changes. Until it is run, nothing can be dismissed. Run after `-03`.
+- `2026-12-26-05-rental-category-accounts.sql`: rental expense categories post to their own accounts (6401-6419 by
+  default, changeable per portfolio in `tblRentalCategoryAccounts`) through a new `uspPostPayoutJournal`;
+  `uspMoveRentalExpenses` moves past entries out of 5400 (or back) and skips locked periods. Old entries stay in 5400
+  until the move button on Property > Profit and loss by property is pressed. Run after `-04`.
 - `2026-12-26-term-deposit-ledger-account.sql`: adds `tblFixedIncome.iAccountID` and `uspSetFixedIncomeAccount`, so a
   term deposit or bond can name the ledger asset account its money sits in. The Health check then compares the face value
   held with that account. Until it is run, the account picker on Term deposits and bonds is hidden.

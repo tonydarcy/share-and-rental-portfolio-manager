@@ -207,6 +207,7 @@ public static class MainMenu
                 new("Reports", [
                     new("Rental schedule", "/Rentals/Schedule"),
                     new("Income and expenses", "/Rentals/Statement"),
+                    new("Profit and loss by property", "/Rentals/Ledger") { Keywords = "rental ledger accounts 6401 categories tracking" },
                     new("Year on year", "/Rentals/Compare"),
                     new("Depreciation schedule", "/Rentals/Depreciation"),
                     new("Review checklist", "/Rentals/Review"),

@@ -76,6 +76,9 @@ Live site: https://app.shareportfoliomanager.com. You can use it there, or run y
   to 5 excluded NOT words, amount ranges, active/paused toggle, shared Practice rules across your portfolios,
   automated conflict diagnostics, a live "Which rule would fire?" tester, and preview-before-apply), 1-click safe
   batch undo across Web and MCP, and bank reconciliation. Bank allocation and journals have phone layouts.
+- Rental expenses posted to an account per category (6401-6419 by default, changeable), with a profit and loss by
+  property (a column per property, any dates), a check against the rental schedule that names the reconciling items, and
+  a reversible move of past entries out of the old single expense account.
 - A books health check (Accounting > Ledger > Health check, and in the connector) that prompts a review, with the amount
   and a link to fix each item: deductions claimed last year but not this year, clearing and suspense accounts not at
   nil, loans without interest, paid-out loans to close, broken or overdue reconciliations, bank accounts with no feed

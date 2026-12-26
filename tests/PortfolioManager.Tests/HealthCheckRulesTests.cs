@@ -91,3 +91,43 @@ public class HealthCheckRulesTests
         Assert.Single(back.Issues);
     }
 }
+
+/// <summary>Rental expenses in the ledger: categories, the profit and loss by property and the schedule check (made-up figures).</summary>
+public class RentalLedgerTests
+{
+    private static readonly RentalProperty House = new(1, "1 Example St", null, 100, true, null, PayoutCode: "EX1");
+
+    [Fact]
+    public void Lines_take_their_category_from_the_description_or_the_account()
+    {
+        var accounts = new Dictionary<int, string> { [64] = "Insurance" };
+        Assert.Equal("Interest", RentalLedgerService.CategoryOf(5, "Interest on loans", accounts));
+        Assert.Equal("Sundry", RentalLedgerService.CategoryOf(5, "Sundry expense 3", accounts));
+        Assert.Equal("GrossRent", RentalLedgerService.CategoryOf(5, "Rental income", accounts));
+        Assert.Equal("Insurance", RentalLedgerService.CategoryOf(64, "AAMI", accounts));
+        Assert.Null(RentalLedgerService.CategoryOf(99, "Something", accounts));
+    }
+
+    [Fact]
+    public void Profit_and_loss_by_property_totals_each_column()
+    {
+        var pl = new PropertyProfitLoss(new(2026, 7, 1), new(2027, 6, 30), [House],
+            [new(1, 44, 4400, "Rental Income", "Revenue", "GrossRent", 1000), new(1, 64, 6408, "Insurance", "Expense", "Insurance", 300)]);
+        Assert.Equal(700m, pl.Profit(1));
+        Assert.Equal(700m, pl.Profit(null));
+    }
+
+    [Fact]
+    public void Amounts_typed_or_from_the_maintenance_log_are_named_reasons_not_differences()
+    {
+        var y = new RentalPropertyYear(House, 2027, new Dictionary<string, decimal> { ["Repairs"] = 200 }, [],
+            new Dictionary<string, decimal> { ["Repairs"] = 450 });
+        RentalDatedAmount[] dated = [new(1, new(2026, 8, 1), "Repairs", 150, "Agent statement"), new(1, new(2026, 9, 1), "Repairs", 300, "Maintenance log")];
+        var reasons = RentalLedgerReasons.For(y, "Repairs", dated);
+        // The ledger has only the agent statement's 150; the schedule has 200 typed + 450 dated
+        var line = new RentalLedgerCheckLine(1, House.Address, "Repairs", "Repairs", 150, y.Amount("Repairs"), reasons);
+        Assert.Equal(0m, line.Unexplained);
+        Assert.Equal(2, reasons.Count);
+        Assert.Equal(10m, (line with { Ledger = 160 }).Unexplained);
+    }
+}
