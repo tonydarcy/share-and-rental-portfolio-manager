@@ -7,7 +7,7 @@ using PortfolioManager.Web.Services;
 namespace PortfolioManager.Web.Pages.Accounting;
 
 /// <summary>Bank reconciliation for one account (?accountId=12, optionally &amp;id= a past one or &amp;date= a new statement date).</summary>
-public class ReconcileModel(CurrentPortfolio current, BankReconciliationService recs) : PageModel
+public class ReconcileModel(CurrentPortfolio current, BankReconciliationService recs, BankRecCheckService checks) : PageModel
 {
     [BindProperty(SupportsGet = true)]
     public int? AccountId { get; set; }
@@ -28,6 +28,15 @@ public class ReconcileModel(CurrentPortfolio current, BankReconciliationService 
     public BankRecSummary? Summary { get; private set; }
     public IReadOnlyList<BankRecLine> Unpresented { get; private set; } = [];
 
+    /// <summary>A statement balance to check the ledger against (as on the statement; owed for cards and loans).</summary>
+    [BindProperty(SupportsGet = true)]
+    public decimal? Balance { get; set; }
+
+    public IReadOnlyList<BankRecStatus> Statuses { get; private set; } = [];
+    public BankRecCheck? Check { get; private set; }
+    public BankRecStatus? Status => Statuses.FirstOrDefault(s => s.AccountId == AccountId);
+    public static DateOnly Today => DateOnly.FromDateTime(DateTime.Today);
+
     public bool ReadOnly => Sheet?.Current is { IsComplete: true };
     public string AccountName => Accounts.FirstOrDefault(a => a.AccountId == AccountId)?.DisplayName ?? "";
 
@@ -36,6 +45,24 @@ public class ReconcileModel(CurrentPortfolio current, BankReconciliationService 
         if (await LoadAsync() is { } refusal)
             return refusal;
         return Page();
+    }
+
+    /// <summary>Reconciles every line to the date in one step, when the statement balance agrees to the cent.</summary>
+    public async Task<IActionResult> OnPostQuickAsync()
+    {
+        if (await LoadAsync() is { } refusal)
+            return refusal;
+        if (AccountId is not { } accountId || Balance is not { } balance || Date is not { } date)
+        {
+            TempData["Error"] = "Choose the account, the statement date and the closing balance.";
+            return RedirectToPage(new { accountId = AccountId });
+        }
+        var result = await checks.ReconcileAsync(Portfolio!.PortfolioId, accountId, date, balance, User.Identity?.Name);
+        if (result.Ok)
+            TempData["Message"] = $"Reconciled to {date:d MMM yyyy}.";
+        else
+            TempData["Error"] = result.Error;
+        return RedirectToPage(new { accountId, date = date.ToString("yyyy-MM-dd"), balance = result.Ok ? (decimal?)null : balance });
     }
 
     public Task<IActionResult> OnPostSaveAsync() => SaveAsync(complete: false);
@@ -78,6 +105,8 @@ public class ReconcileModel(CurrentPortfolio current, BankReconciliationService 
             ModelState.AddModelError(string.Empty, result.Error!);
             return Page();
         }
+        if (complete && result.Id is { } finishedId && User.Identity?.Name is { } by)
+            await checks.SetUserAsync(Portfolio.PortfolioId, finishedId, by);
         TempData["Message"] = complete
             ? $"Reconciled to {Input.StatementDate:d MMM yyyy}."
             : "Saved. Come back to it any time.";
@@ -96,6 +125,9 @@ public class ReconcileModel(CurrentPortfolio current, BankReconciliationService 
         if (AccountId is not { } accountId)
             return null;
 
+        Statuses = await checks.GetStatusAsync(Portfolio.PortfolioId, Today);
+        if (Balance is { } statementBalance && HttpMethods.IsGet(Request.Method))
+            Check = await checks.CheckAsync(Portfolio.PortfolioId, accountId, Date ?? Today, statementBalance);
         History = await recs.GetHistoryAsync(Portfolio.PortfolioId, accountId);
         if (ReconciliationId is { } id && History.All(r => r.ReconciliationId != id))
             ReconciliationId = null;

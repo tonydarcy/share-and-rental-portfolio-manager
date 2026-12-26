@@ -50,12 +50,13 @@ public class ConnectorParityTests
             ["Accounting/Currency"] = ([], Gap, "foreign currency accounts"),
             ["Accounting/Export"] = (Tools("preview_handiledger_export"), Gap, "sending to Xero or MYOB needs the person's own sign-in"),
             ["Accounting/FxRevaluation"] = ([], Gap, "year-end FX revaluation"),
+            ["Accounting/HealthCheck"] = (Tools("get_books_health_check", "dismiss_health_check_item"), null, null),
             ["Accounting/ImportHistory"] = (Tools("list_undo_batches", "undo_batch"), null, null),
             ["Accounting/Journal"] = (Tools("get_journal", "delete_journal"), Gap, "reverse a journal"),
             ["Accounting/JournalEntry"] = (Tools("save_journal"), null, null),
             ["Accounting/Journals"] = (Tools("list_journals", "delete_journal"), null, null),
             ["Accounting/Lock"] = (Tools("get_lock_date"), SiteOnly, "locking a year should be a person's decision"),
-            ["Accounting/Reconcile"] = ([], Gap, "bank reconciliation"),
+            ["Accounting/Reconcile"] = (Tools("list_bank_reconciliations", "check_bank_reconciliation", "reconcile_bank_account"), Gap, "ticking lines one by one, reopening and deleting"),
             ["Accounting/Repeating"] = ([], Gap, "repeating journals"),
             ["Accounting/Revaluation"] = ([], Gap, "market value revaluation"),
             ["Accounting/Rules"] = (Tools("list_allocation_rules", "save_allocation_rule", "save_allocation_rules", "delete_allocation_rule", "toggle_allocation_rule", "copy_allocation_rule", "preview_practice_rules_sync", "apply_practice_rules_sync", "undo_batch"), null, null),
@@ -134,6 +135,7 @@ public class ConnectorParityTests
             ["Portfolio/Sharing"] = ([], SiteOnly, "who can see a portfolio is a person's decision"),
 
             // Property
+            ["Rentals/Ledger"] = (Tools("get_property_profit_and_loss", "check_rental_ledger", "list_rental_category_accounts", "save_rental_category_account", "move_rental_expenses"), null, null),
             ["Rentals/Property"] = (Tools("get_property_records", "save_rental_property", "save_tenancy", "add_rent_payment", "delete_rent_payment", "save_maintenance_job", "delete_maintenance_job", "link_loan_to_property"), Gap, "tenant bills, inspections, compliance, co-owners and the sale"),
             ["TaxWork/Rental"] = (Tools("get_rental_figures", "save_rental_figures", "save_rental_asset", "delete_rental_asset", "save_rental_property"), null, null),
 

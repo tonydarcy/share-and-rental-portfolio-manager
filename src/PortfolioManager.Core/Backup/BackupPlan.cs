@@ -244,6 +244,8 @@ public static class BackupPlan
         Child("tblNetWorthLines", "iSnapshotID", "tblNetWorthSnapshots"),
         Owned("tblBankReconciliation", "iReconciliationID") with { Ids = Ids(("iAccountID", Accounts)) },
         Child("tblBankReconciliationLine", "iReconciliationID", "tblBankReconciliation") with { Ids = Ids(("iJournalLineID", Lines)) },
+        Owned("tblHealthCheckDismissals", "iDismissalID"),
+        Owned("tblRentalCategoryAccounts") with { Ids = Ids(("iAccountID", Accounts)) },
         Owned("tblAllocationRule", "iRuleID") with { Ids = Ids(("iAccountID", Accounts), ("iTaxCodeID", TaxCodes), ("iBankAccountID", Accounts)) },
         Owned("tblLedgerExportMap", "iMapID") with { Ids = Ids(("iAccountID", Accounts)) },
         Owned("tblExpenseClaims", "iClaimID") with

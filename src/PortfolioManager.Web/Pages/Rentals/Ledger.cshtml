@@ -1,0 +1,148 @@
+@page
+@model LedgerModel
+@{
+    ViewData["Title"] = "Rental profit and loss";
+    var pl = Model.ProfitLoss;
+}
+
+<div class="d-flex justify-content-between flex-wrap align-items-center pb-2 mb-3 border-bottom">
+    <h1 class="h2 mb-0">Rental profit and loss</h1>
+</div>
+<partial name="_Nav" />
+
+@if (Model.Portfolio is null)
+{
+    <div class="alert alert-info">You don't have access to any portfolios yet.</div>
+    return;
+}
+@if (Model.Message is { } msg) { <div class="alert alert-info py-2">@msg</div> }
+
+<partial name="_YearPicker" model="Model" />
+
+@if (pl is null || pl.Properties.Count == 0)
+{
+    <div class="alert alert-info">There are no rental properties yet.</div>
+    return;
+}
+
+<div class="card shadow-sm mb-3">
+    <div class="card-body pb-1">
+        <h2 class="h6">Profit and loss by property, @FinancialYear.Label(Model.Year)</h2>
+        <p class="small text-muted mb-2">From the ledger. A line belongs to a property when it's in a rental entry with the property's code, in interest
+            coded from a loan linked to the property, or tagged with a tracking option named like the property (its address or code).</p>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead class="table-light"><tr><th>Account</th>@foreach (var p in pl.Properties) { <th class="text-end">@p.Address</th> }<th class="text-end">Total</th></tr></thead>
+                <tbody>
+                    @foreach (var type in new[] { "Revenue", "Expense" })
+                    {
+                        <tr class="table-active"><td colspan="@(pl.Properties.Count + 2)" class="fw-bold">@(type == "Revenue" ? "Income" : "Expenses")</td></tr>
+                        @foreach (var a in pl.Accounts(type))
+                        {
+                            <tr><td>@a.Number @a.Name</td>@foreach (var p in pl.Properties) { <td class="text-end">@pl.Amount(a.Id, p.Id).ToString("N2")</td> }<td class="text-end">@pl.Amount(a.Id, null).ToString("N2")</td></tr>
+                        }
+                        <tr class="fw-bold"><td>Total @(type == "Revenue" ? "income" : "expenses")</td>@foreach (var p in pl.Properties) { <td class="text-end">@pl.Total(type, p.Id).ToString("N2")</td> }<td class="text-end">@pl.Total(type, null).ToString("N2")</td></tr>
+                    }
+                    <tr class="table-active fw-bold"><td>Net profit</td>@foreach (var p in pl.Properties) { <td class="text-end">@pl.Profit(p.Id).ToString("N2")</td> }<td class="text-end">@pl.Profit(null).ToString("N2")</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="card shadow-sm mb-3">
+    <div class="card-body pb-1">
+        <h2 class="h6">Check against the rental schedule</h2>
+        @{ var off = Model.Check.Where(c => c.Unexplained != 0).ToList(); }
+        @if (off.Count == 0)
+        {
+            <p class="small text-success">The profit and loss agrees with the schedule for every property and category, apart from the named items below.</p>
+        }
+        else
+        {
+            <p class="small text-danger">@off.Count line@(off.Count == 1 ? "" : "s") differ without a named reason. Worth a look.</p>
+        }
+        <div class="table-responsive">
+            <table class="table table-sm align-middle small mb-0">
+                <thead class="table-light"><tr><th>Property</th><th>Category</th><th class="text-end">Ledger</th><th class="text-end">Schedule</th><th>Named reasons</th><th class="text-end">Unexplained</th></tr></thead>
+                <tbody>
+                    @foreach (var c in Model.Check)
+                    {
+                        <tr class="@(c.Unexplained != 0 ? "table-warning" : "")">
+                            <td>@c.Address</td><td>@c.Name</td><td class="text-end">@c.Ledger.ToString("N2")</td><td class="text-end">@c.Schedule.ToString("N2")</td>
+                            <td>@foreach (var (reason, amount) in c.Reconciling) { <div>@reason: @amount.ToString("N2")</div> }</td>
+                            <td class="text-end">@c.Unexplained.ToString("N2")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="small text-muted mt-2">Both columns are for the whole property, before the owner's share and private use. The schedule then leaves travel out
+            of the deductions and applies the ownership share and any private use, so the item 21 figures can differ from the ledger by those amounts too.</p>
+    </div>
+</div>
+
+@if (Model.Accounts.Count == 0)
+{
+    <div class="alert alert-info">Choosing a ledger account for each rental category needs the 2026-12-26-05-rental-category-accounts.sql migration.</div>
+    return;
+}
+
+<div class="card shadow-sm mb-3">
+    <div class="card-body pb-1">
+        <h2 class="h6">Ledger account for each rental expense</h2>
+        <p class="small text-muted">New rental entries post each expense to its account. Without a choice, the usual account number is used when your chart has it
+            (6401 to 6419 is a common Australian layout), otherwise 5400 Rental Property Expenses. Choose any expense account to suit your own chart.</p>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle small mb-0">
+                <thead class="table-light"><tr><th>Category</th><th>Posts to</th><th>Change</th></tr></thead>
+                <tbody>
+                    @foreach (var a in Model.Accounts)
+                    {
+                        <tr>
+                            <td>@a.Name</td>
+                            <td>@(a.AccountName ?? "5400 Rental Property Expenses")@(a.ChosenAccountId is null ? "" : " (your choice)")</td>
+                            <td>
+                                <form method="post" asp-page-handler="Account" asp-route-fy="@Model.Year" class="d-flex gap-1">
+                                    <input type="hidden" name="category" value="@a.Category" />
+                                    <select name="accountId" class="form-select form-select-sm" style="max-width: 18rem">
+                                        <option value="">Usual (@a.UsualNumber, else 5400)</option>
+                                        @foreach (var e in Model.ExpenseAccounts) { <option value="@e.AccountId" selected="@(e.AccountId == a.ChosenAccountId)">@e.Number @e.Name</option> }
+                                    </select>
+                                    <button class="btn btn-sm btn-outline-secondary">Save</button>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="card shadow-sm mb-3">
+    <div class="card-body">
+        <h2 class="h6">Move past rental entries to these accounts</h2>
+        @if (Model.Preview.Count == 0)
+        {
+            <p class="small mb-2">Nothing to move: past rental expenses are already on their accounts.</p>
+        }
+        else
+        {
+            <p class="small mb-1">This moves the expense lines of past rental entries from 5400 to their category's account. Amounts, dates and journals stay
+                the same, so total expenses and net profit don't change in any year. Back up first (account menu, Back up or restore). Lines in a locked period stay.</p>
+            <ul class="small">@foreach (var m in Model.Preview) { <li>@m.Category: @m.Lines lines, @m.Amount.ToString("C")@(m.Locked > 0 ? $" ({m.Locked} locked, left)" : "")</li> }</ul>
+            <form method="post" asp-page-handler="Move" asp-route-fy="@Model.Year" class="d-inline" onsubmit="return confirm('Move these lines? You can move them back afterwards.');">
+                <button class="btn btn-sm btn-primary">Move them</button>
+            </form>
+        }
+        <form method="post" asp-page-handler="Move" asp-route-back="true" asp-route-fy="@Model.Year" class="d-inline" onsubmit="return confirm('Move rental expense lines back to 5400?');">
+            <button class="btn btn-sm btn-link">Move them back to 5400</button>
+        </form>
+        @if (Model.Unmapped.Count > 0)
+        {
+            <p class="small mt-2 mb-1">Left on 5400 because no category matches them (coded there directly, or the category has no account):</p>
+            <ul class="small mb-0">@foreach (var u in Model.Unmapped.Take(20)) { <li>@u.Description: @u.Lines lines, @u.Amount.ToString("C")</li> }</ul>
+        }
+    </div>
+</div>

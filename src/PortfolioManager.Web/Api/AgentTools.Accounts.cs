@@ -43,7 +43,86 @@ public sealed partial class AgentTools
             + "of its newest transaction. balance is debits less credits, so money owed (a card or loan) is negative. type is cash, card or loan.",
             false, new ToolSchema().Portfolio().Date("asAt", "Balances at the end of this day (default today)").Build(),
             AccountBalances),
+
+        new("list_bank_reconciliations", "Bank reconciliation status",
+            "Every bank, card and loan account (and any other account reconciled before) with its ledger balance today (cards and loans as "
+            + "the amount owed), the last statement it was reconciled to (date, balance, who), and its state: Reconciled, Overdue (none for "
+            + "45 days while lines kept coming), Never reconciled, In progress or Broken. A broken one lists what changed after it was finished.",
+            false, new ToolSchema().Portfolio().Build(),
+            ListReconciliations),
+
+        new("check_bank_reconciliation", "Check an account against a statement",
+            "The ledger balance of one account at a statement date against the closing balance on the statement, the difference, and what "
+            + "could explain it since the last reconciliation: uncoded bank lines, entries that didn't come from the bank statement, possible "
+            + "duplicates (same date, amount and similar description) and gaps of over a month in the bank lines. Read only.",
+            false, new ToolSchema().Portfolio()
+                .Int("accountId", "The account, from list_bank_reconciliations", required: true)
+                .Date("date", "The statement date", required: true)
+                .Number("statementBalance", "Closing balance as the statement shows it; for a card or loan, the amount owed as a positive number").Build(),
+            CheckReconciliation),
+
+        new("reconcile_bank_account", "Reconcile an account to a statement",
+            "Reconciles one account to a statement date in one step, as Bank reconciliation's quick check does: every line to the date is "
+            + "ticked and the date, balance and who did it are saved. Refused unless the ledger agrees with the statement balance to the cent. "
+            + "Later deleting, changing or back-dating a line on or before the date shows the reconciliation as broken.",
+            true, new ToolSchema().Portfolio()
+                .Int("accountId", "The account, from list_bank_reconciliations", required: true)
+                .Date("date", "The statement date", required: true)
+                .Number("statementBalance", "Closing balance as the statement shows it; for a card or loan, the amount owed as a positive number", required: true).Build(),
+            ReconcileAccount),
     ];
+
+    private static async Task<object?> ListReconciliations(AgentCall c)
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        return (await c.Service<BankRecCheckService>().GetStatusAsync(c.PortfolioId, today)).Select(s => new
+        {
+            s.AccountId,
+            s.Name,
+            Type = s.Kind,
+            BalanceToday = s.ShownBalance,
+            BalanceIsOwed = s.Owed,
+            LastReconciledTo = s.LastStatementDate,
+            LastStatementBalance = s.LastStatementBalance,
+            LastReconciledBy = s.LastBy,
+            State = s.State(today),
+            Changes = s.Changes.Select(x => x.Text),
+        });
+    }
+
+    private static async Task<object?> CheckReconciliation(AgentCall c)
+    {
+        var date = c.Date("date") ?? throw new AgentToolException(400, "date is required.");
+        var check = await c.Service<BankRecCheckService>().CheckAsync(c.PortfolioId, c.RequiredInt("accountId"), date, c.Decimal("statementBalance"))
+            ?? throw new AgentToolException(404, "There is no such account in this portfolio. list_bank_reconciliations gives the ids.");
+        return new
+        {
+            check.AccountId,
+            check.Name,
+            Type = check.Kind,
+            check.Date,
+            LookedFrom = check.From,
+            LedgerBalance = check.ShownLedger,
+            BalanceIsOwed = BankRecRules.IsOwed(check.Kind),
+            check.StatementBalance,
+            check.Difference,
+            check.CanReconcile,
+            Uncoded = check.Uncoded,
+            NotFromStatement = check.NotFromStatement,
+            NotFromStatementNet = check.NotFromStatementNet,
+            check.PossibleDuplicates,
+            Gaps = check.Gaps.Select(g => new { g.From, g.To }),
+        };
+    }
+
+    private static async Task<object?> ReconcileAccount(AgentCall c)
+    {
+        var date = c.Date("date") ?? throw new AgentToolException(400, "date is required.");
+        var balance = c.Decimal("statementBalance") ?? throw new AgentToolException(400, "statementBalance is required.");
+        var result = await c.Service<BankRecCheckService>().ReconcileAsync(c.PortfolioId, c.RequiredInt("accountId"), date, balance,
+            string.IsNullOrWhiteSpace(c.Caller.Email) ? c.Caller.KeyName : c.Caller.Email);
+        return Done(result, $"Reconciled to {date:d MMM yyyy}.");
+    }
 
     private static async Task<object?> AccountBalances(AgentCall c)
     {

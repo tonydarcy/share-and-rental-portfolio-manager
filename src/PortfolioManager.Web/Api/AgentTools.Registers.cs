@@ -241,6 +241,62 @@ public sealed partial class AgentTools
             "Voids an approved supplier bill and removes its journal, or deletes a draft. A bill with payments applied must have them removed first.",
             true, new ToolSchema().Portfolio().Int("billId", "From list_bills", required: true).Build(),
             async c => Done(await c.Service<BillService>().VoidBillAsync(c.PortfolioId, c.RequiredInt("billId")), "Bill voided (or draft deleted).")),
+
+        // Rental expenses in the ledger
+        new("get_property_profit_and_loss", "Profit and loss by property",
+            "The ledger's income and expenses with one column per rental property, for any dates. A line belongs to a property when it's in a "
+            + "rental entry with the property's code, in interest coded from a loan linked to the property, or tagged with a tracking option named "
+            + "like the property (address or code). Amounts are positive for both income and expenses.",
+            false, new ToolSchema().Portfolio().Date("from", "First date", required: true).Date("to", "Last date", required: true).Build(),
+            async c =>
+            {
+                var from = c.Date("from") ?? throw new AgentToolException(400, "from is required.");
+                var to = c.Date("to") ?? throw new AgentToolException(400, "to is required.");
+                var pl = await c.Service<RentalLedgerService>().ProfitByPropertyAsync(c.PortfolioId, from, to);
+                return new
+                {
+                    From = from, To = to,
+                    Properties = pl.Properties.Select(p => new
+                    {
+                        PropertyId = p.Id, p.Address, Income = pl.Total("Revenue", p.Id), Expenses = pl.Total("Expense", p.Id), NetProfit = pl.Profit(p.Id),
+                        Accounts = pl.Amounts.Where(a => a.PropertyId == p.Id).GroupBy(a => (a.AccountId, a.AccountNumber, a.AccountName, a.AccountType))
+                            .Select(g => new { g.Key.AccountId, g.Key.AccountNumber, g.Key.AccountName, Type = g.Key.AccountType, Amount = g.Sum(a => a.Amount) }),
+                    }),
+                    TotalIncome = pl.Total("Revenue", null), TotalExpenses = pl.Total("Expense", null), NetProfit = pl.Profit(null),
+                };
+            }),
+
+        new("check_rental_ledger", "Check the rental profit and loss against the schedule",
+            "For a financial year, each property and category: the ledger's figure, the rental schedule's (whole property, before ownership share "
+            + "and private use), the named reasons they differ (amounts typed on the property's yearly figures, the maintenance log, rent ledger "
+            + "and bills paid by the tenant, which aren't journals) and anything unexplained.",
+            false, new ToolSchema().Portfolio().Int("financialYear", "Year ending, e.g. 2027 for 2026-27 (default: the current year)").Build(),
+            async c => (await c.Service<RentalLedgerService>().CheckAsync(c.PortfolioId, c.Int("financialYear") ?? FinancialYear.EndYearFor(DateOnly.FromDateTime(DateTime.Today))))
+                .Select(l => new { l.PropertyId, l.Address, l.Category, l.Name, l.Ledger, l.Schedule, Reasons = l.Reconciling.Select(r => new { r.Reason, r.Amount }), l.Unexplained })),
+
+        new("list_rental_category_accounts", "Rental expense accounts",
+            "Which ledger account each rental expense category posts to: the portfolio's own choice, else the usual number when the chart has it "
+            + "(6401-6419, a common Australian layout), else 5400 Rental Property Expenses.",
+            false, new ToolSchema().Portfolio().Build(),
+            async c => await c.Service<RentalLedgerService>().GetAccountsAsync(c.PortfolioId)),
+
+        new("save_rental_category_account", "Choose a rental expense account",
+            "Sets the expense account a rental category posts to (accountId 0 goes back to the usual one). New rental entries post there; "
+            + "move_rental_expenses moves past ones.",
+            true, new ToolSchema().Portfolio()
+                .String("category", "The category key, from list_rental_category_accounts", required: true)
+                .Int("accountId", "An expense account from list_ledger_accounts, or 0 for the usual account", required: true).Build(),
+            async c => Done(await c.Service<RentalLedgerService>().SaveAccountAsync(c.PortfolioId, c.String("category") ?? "",
+                c.RequiredInt("accountId") is var a && a == 0 ? null : a), "Saved.")),
+
+        new("move_rental_expenses", "Move past rental expenses to their accounts",
+            "Moves the expense lines of past rental entries from 5400 to each category's account (or back to 5400 with back true). Amounts, dates "
+            + "and journals don't change, so totals and net profit stay the same. Lines in a locked period stay. preview (default true) only "
+            + "counts; ask the person before running it with preview false, and suggest a backup first.",
+            true, new ToolSchema().Portfolio()
+                .Bool("back", "Move them back to 5400 (default false)")
+                .Bool("preview", "Only count what would move (default true)").Build(),
+            async c => await c.Service<RentalLedgerService>().MoveAsync(c.PortfolioId, c.Bool("back", false), c.Bool("preview", true))),
     ];
 
     private static object Done(Core.Data.ProcResult r, string message) =>
