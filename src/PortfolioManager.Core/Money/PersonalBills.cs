@@ -11,11 +11,26 @@ public enum BillFrequency { Weekly, Fortnightly, Monthly, Quarterly, HalfYearly,
 /// One regular bill or sinking fund, or (IsIncome) money coming in such as net pay or rent (tblPersonalBills).
 /// EveryMonths is the gap for BillFrequency.EveryNMonths (24 for every two years). CashAccountId is the bank account it's
 /// paid from or into, for the cash calendar by account; with ToAccountId too it's a transfer between the two.
+/// StartDate and EndDate (both optional, both included) limit a regular item to a stretch of time, such as a transfer
+/// that only runs until a loan is paid off; the due dates are still stepped from DueDate.
 /// </summary>
 public sealed record PersonalBill(int BillId, string Name, decimal Amount, BillFrequency Frequency, DateOnly DueDate,
     int? AccountId, bool IsSinkingFund, bool IsActive, bool IsIncome = false,
-    int? EveryMonths = null, int? CashAccountId = null, int? ToAccountId = null)
+    int? EveryMonths = null, int? CashAccountId = null, int? ToAccountId = null, DateOnly? StartDate = null, DateOnly? EndDate = null)
 {
+    /// <summary>Whether a due date falls between the start and end dates (a one-off has none).</summary>
+    public bool Runs(DateOnly date) => Frequency == BillFrequency.Once || ((StartDate is null || date >= StartDate) && (EndDate is null || date <= EndDate));
+    /// <summary>A regular item whose end date has gone by.</summary>
+    public bool HasEnded(DateOnly today) => Frequency != BillFrequency.Once && EndDate is { } end && end < today;
+    /// <summary>"From 1 Feb 2027 until 30 Jun 2027", or "" when neither date is set.</summary>
+    public string DatesLabel => Frequency == BillFrequency.Once ? "" : (StartDate, EndDate) switch
+    {
+        ({ } s, { } e) => $"From {s:d MMM yyyy} until {e:d MMM yyyy}",
+        ({ } s, null) => $"From {s:d MMM yyyy}",
+        (null, { } e) => $"Until {e:d MMM yyyy}",
+        _ => "",
+    };
+
     /// <summary>The months between due dates for EveryNMonths (1 for anything else, where it isn't used).</summary>
     public int Months => Frequency == BillFrequency.EveryNMonths ? Math.Max(1, EveryMonths ?? 1) : 1;
     public bool IsTransfer => ToAccountId is not null;
@@ -119,7 +134,8 @@ public static class PersonalBillRules
         if (bill.Frequency == BillFrequency.Once)
             return new BillStatus(bill, bill.DueDate, bill.DueDate, bill.DueDate.DayNumber - today.DayNumber, bill.Amount, lastPaid);
         var m = bill.Months;
-        var next = NextDue(bill.DueDate, bill.Frequency, today, m);
+        // Not started yet: the first due date is the first on or after the start date
+        var next = NextDue(bill.DueDate, bill.Frequency, bill.StartDate is { } start && start > today ? start : today, m);
         // Find the step back from the saved date too, so month ends stay put
         var n = 0;
         while (Step(bill.DueDate, bill.Frequency, n, m) < next) n++;
@@ -133,6 +149,8 @@ public static class PersonalBillRules
     {
         if (bill.Frequency == BillFrequency.EveryNMonths && bill.EveryMonths is not (>= 1 and <= MaxEveryMonths))
             return $"Enter how many months apart it is, 1 to {MaxEveryMonths} (24 for every two years).";
+        if (bill.StartDate is { } s && bill.EndDate is { } e && e < s)
+            return "The end date can't be before the start date.";
         if (bill.IsTransfer)
         {
             if (bill.CashAccountId is null)
@@ -168,6 +186,8 @@ public sealed class PersonalBillService(IDbConnectionFactory db)
         public int? iEveryMonths { get; init; }
         public int? iCashAccountID { get; init; }
         public int? iToAccountID { get; init; }
+        public DateTime? dtmStartDate { get; init; }
+        public DateTime? dtmEndDate { get; init; }
     }
 
     public async Task<IReadOnlyList<PersonalBill>> GetBillsAsync(int portfolioId)
@@ -181,7 +201,8 @@ public sealed class PersonalBillService(IDbConnectionFactory db)
             return rows.Select(r => new PersonalBill(r.iBillID, r.strName, r.dblAmount,
                     Enum.TryParse<BillFrequency>(r.strFrequency, out var f) ? f : BillFrequency.Monthly,
                     DateOnly.FromDateTime(r.dtmDueDate), r.iAccountID, r.bIsSinkingFund, r.bIsActive, r.bIsIncome,
-                    r.iEveryMonths, r.iCashAccountID, r.iToAccountID))
+                    r.iEveryMonths, r.iCashAccountID, r.iToAccountID,
+                    r.dtmStartDate is { } s ? DateOnly.FromDateTime(s) : null, r.dtmEndDate is { } e ? DateOnly.FromDateTime(e) : null))
                 .ToList();
         }
         catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 208)
@@ -243,6 +264,11 @@ public sealed class PersonalBillService(IDbConnectionFactory db)
             p.Add("iCashAccountID", bill.CashAccountId);
         if (bill.ToAccountId is not null)
             p.Add("iToAccountID", bill.ToAccountId);
+        // These need 2026-12-26-06; sent only when set (a one-off has none)
+        if (bill.Frequency != BillFrequency.Once && bill.StartDate is { } start)
+            p.Add("dtmStartDate", start.ToDateTime(TimeOnly.MinValue));
+        if (bill.Frequency != BillFrequency.Once && bill.EndDate is { } end)
+            p.Add("dtmEndDate", end.ToDateTime(TimeOnly.MinValue));
         var row = await con.QuerySingleAsync<(string Result, int? Id)>("uspSavePersonalBill", p, commandType: CommandType.StoredProcedure);
         return ProcResult.From(row.Result, "Success", row.Id);
     }

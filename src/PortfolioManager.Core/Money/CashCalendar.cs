@@ -52,7 +52,12 @@ public static class CashCalendarRules
         while (PersonalBillRules.Step(item.DueDate, item.Frequency, n, m) < first) n++;
         while (PersonalBillRules.Step(item.DueDate, item.Frequency, n, m) > first) n--;
         for (var d = PersonalBillRules.Step(item.DueDate, item.Frequency, n, m); d <= to; d = PersonalBillRules.Step(item.DueDate, item.Frequency, ++n, m))
-            yield return d;
+        {
+            if (item.EndDate is { } end && d > end)
+                yield break;
+            if (item.Runs(d))
+                yield return d;
+        }
     }
 
     /// <summary>
