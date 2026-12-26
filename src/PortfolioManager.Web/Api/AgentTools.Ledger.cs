@@ -63,15 +63,18 @@ public sealed partial class AgentTools
             SaveAllocationRules),
 
         new("list_loans", "List loans",
-            "Loans on the Debt > Loans page: lender, kind, rate, deductible %, the ledger liability and interest accounts they read from, "
-            + "the rental property each is linked to, and for the chosen financial year the opening and closing balance, interest, fees and deductible interest.",
+            "Loans on the Debt > Loans page: lender, kind, rate, deductible %, status (Open or Closed, closed date, refinanced to), the ledger liability "
+            + "and interest accounts they read from, the rental property each is linked to, and for the chosen financial year the opening and closing "
+            + "balance, interest, fees and deductible interest. Interest is read from the loan's entries, its interest account, and bank lines in its "
+            + "account coded to an interest account or matched to a rental entry. Loans closed before the year are left out unless includeClosed is true.",
             false, new ToolSchema().Portfolio()
-                .Int("financialYear", "Year ending, e.g. 2026 for 2025-26 (default: the current year)").Build(),
+                .Int("financialYear", "Year ending, e.g. 2026 for 2025-26 (default: the current year)")
+                .Bool("includeClosed", "Also list loans closed before the year (default false)").Build(),
             ListLoans),
 
         new("link_loan_to_property", "Link or unlink a loan and a rental property",
-            "Links a loan to a rental property, so its deductible interest becomes the property's interest on the rental schedule when it shows any "
-            + "(recorded interest is kept when the loan shows none, with a warning). Leave out propertyId to unlink.",
+            "Links a loan to a rental property, so its deductible interest is added to the property's interest on the rental schedule. Interest a "
+            + "rental entry already records (the loan's bank line was matched to it) is counted once. Leave out propertyId to unlink.",
             true, new ToolSchema().Portfolio()
                 .Int("loanId", "From list_loans", required: true)
                 .Int("propertyId", "From list_rental_properties (leave out to unlink)").Build(),
@@ -212,7 +215,7 @@ public sealed partial class AgentTools
         return new
         {
             FinancialYear = FinancialYear.Label(year),
-            Loans = loans.Select(l =>
+            Loans = loans.Where(l => c.Bool("includeClosed", false) || !l.ClosedBefore(from)).Select(l =>
             {
                 var y = LoanCalc.Year(l, entries, from, to);
                 var propertyId = links.TryGetValue(l.Id, out var pid) ? (int?)pid : null;
@@ -224,6 +227,11 @@ public sealed partial class AgentTools
                     l.Kind,
                     l.RatePercent,
                     l.DeductiblePercent,
+                    l.Status,
+                    ClosedDate = l.Closed,
+                    RefinancedToLoanId = l.RefinancedToId,
+                    SuggestClosing = LoanStatusCheck.SuggestClose(l, entries, DateOnly.FromDateTime(DateTime.Today)),
+                    Warning = LoanStatusCheck.ClosedWarning(l, entries, DateOnly.FromDateTime(DateTime.Today)),
                     LedgerAccountId = l.AccountId,
                     InterestAccountId = l.InterestAccountId,
                     PropertyId = propertyId,

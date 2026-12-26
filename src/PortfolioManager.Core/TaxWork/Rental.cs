@@ -43,7 +43,7 @@ public static class RentalCategories
         new(DeclineInValue, "Capital allowances entered", RentalLabel.Other, "Only decline in value not worked out from the assets below, e.g. from an agent statement"),
         new("Gardening", "Gardening and lawn mowing", RentalLabel.Other),
         new("Insurance", "Insurance", RentalLabel.Other),
-        new(Interest, "Interest on loans", RentalLabel.Interest, "Only the part of the loan used for the property. Loans linked to the property replace this figure"),
+        new(Interest, "Interest on loans", RentalLabel.Interest, "Only the part of the loan used for the property. Interest on loans linked to the property is added to this figure, unless a rental entry already records it"),
         new("LandTax", "Land tax", RentalLabel.Other),
         new("Legal", "Legal fees", RentalLabel.Other, "Revenue legal costs only, such as evicting a tenant"),
         new("PestControl", "Pest control", RentalLabel.Other),
@@ -255,12 +255,13 @@ public sealed record RentalScheduleLine(string Name, decimal Whole, decimal Shar
 /// <summary>
 /// A property's schedule for a year: the whole property's figures and the owner's share. Amounts are what was keyed on the
 /// Rental properties page; Linked are filled in from agent statements, the maintenance log, the rent ledger and bills
-/// passed on to the tenant (negative). LoanInterest, when linked loans show interest for the year, replaces the interest
-/// figures (so the same interest isn't counted twice); nil from the loans never replaces interest that was recorded.
-/// Expenses are cut to the private use factor; income isn't.
+/// passed on to the tenant (negative). LoanInterest is the linked loans' deductible interest that isn't already on the
+/// schedule (interest entered on the loan, or bank interest coded straight to an interest account); it is added to the
+/// interest recorded against the property, never in place of it. LoanInterestAll is all of the linked loans' deductible
+/// interest, including what a rental entry already carries, for the checks. Expenses are cut to the private use factor; income isn't.
 /// </summary>
 public sealed record RentalPropertyYear(RentalProperty Property, int Year, IReadOnlyDictionary<string, decimal> Amounts, IReadOnlyList<AssetYear> Assets,
-    IReadOnlyDictionary<string, decimal>? Linked = null, decimal? LoanInterest = null, decimal BalancingAdjustments = 0)
+    IReadOnlyDictionary<string, decimal>? Linked = null, decimal? LoanInterest = null, decimal BalancingAdjustments = 0, decimal? LoanInterestAll = null)
 {
     private decimal Share(decimal whole) => Math.Round(whole * Property.OwnershipPct / 100m, 2);
 
@@ -284,25 +285,17 @@ public sealed record RentalPropertyYear(RentalProperty Property, int Year, IRead
     /// <summary>Interest recorded against the property itself (keyed amounts and rental entries).</summary>
     public decimal RecordedInterest => Amount(RentalCategories.Interest);
 
-    /// <summary>True when the linked loans' interest is used in place of the recorded interest.</summary>
+    /// <summary>True when the linked loans add interest that isn't recorded against the property.</summary>
     public bool InterestFromLoans => LoanInterest is { } loans && loans != 0;
 
-    /// <summary>The interest line before private use: the linked loans' figure when they show any, otherwise what was recorded.</summary>
-    public decimal InterestUsed => InterestFromLoans ? LoanInterest!.Value : RecordedInterest;
+    /// <summary>The interest line before private use: what was recorded against the property plus what only the linked loans carry.</summary>
+    public decimal InterestUsed => RecordedInterest + (LoanInterest ?? 0);
 
-    /// <summary>
-    /// A warning when the linked loans and the recorded interest disagree, or loans are linked but show no interest, so the
-    /// schedule never silently loses or swaps interest. Null when there is nothing to check.
-    /// </summary>
-    public string? InterestWarning => LoanInterest switch
-    {
-        null => null,
-        0 when RecordedInterest != 0 => $"The linked loans show no interest this year, so the {RecordedInterest:C} recorded against the property is used. Check the loan's interest account.",
-        0 => "Loans are linked to this property but show no interest this year, and none is recorded against the property.",
-        { } loans when RecordedInterest != 0 && RecordedInterest != loans =>
-            $"The linked loans show {loans:C} of interest but {RecordedInterest:C} is recorded against the property. The loans' figure is used; check neither is missing or counted twice.",
-        _ => null,
-    };
+    /// <summary>A note when loans are linked but neither they nor the property show any interest for the year. Null otherwise.</summary>
+    public string? InterestWarning =>
+        LoanInterestAll is 0 && RecordedInterest == 0 && (LoanInterest ?? 0) == 0
+            ? "Loans are linked to this property but show no interest this year, and none is recorded against the property. Worth a review."
+            : null;
 
     /// <summary>Rent came in but weeks rented wasn't entered (the schedule asks for it rather than showing 0).</summary>
     public bool WeeksMissing => Weeks == 0 && Amount(RentalCategories.GrossRent) > 0;
@@ -437,8 +430,8 @@ public sealed class RentalService(IDbConnectionFactory db)
                 if (RentalLowValuePool.Line(pool, p.Id, FinancialYear.StartDate(year)) is { } poolLine)
                     rows.Add(poolLine);
                 return new RentalPropertyYear(p, year, amounts.GetValueOrDefault(p.Id) ?? new Dictionary<string, decimal>(),
-                    rows, linked.GetValueOrDefault(p.Id), loans.TryGetValue(p.Id, out var interest) ? interest : null,
-                    mine.Sum(a => RentalDepreciation.BalancingAdjustment(a, year)) + pool.ExcessIncome);
+                    rows, linked.GetValueOrDefault(p.Id), loans.TryGetValue(p.Id, out var interest) ? interest.Added : null,
+                    mine.Sum(a => RentalDepreciation.BalancingAdjustment(a, year)) + pool.ExcessIncome, loans.TryGetValue(p.Id, out var all) ? all.All : null);
             })
             .Where(p => allProperties || p.Property.Active || p.Amounts.Count > 0 || p.Linked is { Count: > 0 } || p.Assets.Any(a => a.Deduction > 0))
             .ToList();
@@ -513,19 +506,25 @@ public sealed class RentalService(IDbConnectionFactory db)
         return list;
     }
 
-    /// <summary>The deductible interest for the year of the loans linked to each property (only properties with linked loans).</summary>
-    public async Task<IReadOnlyDictionary<int, decimal>> GetLoanInterestAsync(int portfolioId, int year)
+    /// <summary>
+    /// The deductible interest for the year of the loans linked to each property (only properties with linked loans): Added is
+    /// the part not already on the schedule through a rental entry, All is every linked loan's deductible interest. The
+    /// loan's deductible percentage is applied here; the ownership share is applied once, on the schedule.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<int, (decimal Added, decimal All)>> GetLoanInterestAsync(int portfolioId, int year)
     {
         var links = await GetLoanLinksAsync(portfolioId);
         if (links.Count == 0)
-            return new Dictionary<int, decimal>();
+            return new Dictionary<int, (decimal, decimal)>();
         var (loans, entries) = await new Debt.LoanService(db).GetAsync(portfolioId);
         var from = FinancialYear.StartDate(year);
         var to = FinancialYear.EndDate(year);
-        // A loan with no interest recorded (e.g. one read from the ledger without an interest account) leaves the property's own interest alone
-        return loans.Where(l => links.ContainsKey(l.Id) && (l.InterestAccountId is not null || entries.Any(e => e.LoanId == l.Id && Debt.LoanEntryKinds.IsInterest(e.Kind))))
+        var offSchedule = entries.Where(e => !e.OnSchedule).ToList();
+        return loans.Where(l => links.ContainsKey(l.Id))
             .GroupBy(l => links[l.Id])
-            .ToDictionary(g => g.Key, g => g.Sum(l => Debt.LoanCalc.Year(l, entries, from, to).Deductible));
+            .ToDictionary(g => g.Key, g => (
+                g.Sum(l => Debt.LoanCalc.Year(l, offSchedule, from, to).Deductible),
+                g.Sum(l => Debt.LoanCalc.Year(l, entries, from, to).Deductible)));
     }
 
     /// <summary>Which property each linked loan is for (loan id to property id).</summary>

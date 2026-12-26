@@ -35,7 +35,10 @@ Live site: https://app.shareportfoliomanager.com. You can use it there, or run y
   step as a sale and a purchase at the swap's value, and staking, airdrop and mining rewards as income paid in coins
   (their value is income and the coins' cost base, and shows as other income on the return). Crypto never gets franking.
 - Margin and investment loans (loan-to-value ratio, interest and its deductible part), and term deposits and bonds
-  (interest earned and accrued at the year end), posted to the ledger with year-end interest accruals.
+  (interest earned and accrued at the year end), posted to the ledger with year-end interest accruals. A loan's interest
+  is read from its bank feed: an "interest charged" line coded to an interest account (several loans can share one) or
+  matched to a rental entry counts once, on the loan, the rental schedule and the profit and loss. Paid-out loans can be
+  closed (with the loan that replaced them), which hides them and quietens the health check without changing any figures.
 - Custom groups, to classify holdings your own way (for example by risk or strategy).
 - Permanent deletes for owners (account menu > Delete data): all share trades, all payouts, all cash transactions,
   every journal, prices entered by hand, or everything in a portfolio while keeping its settings; or a whole extra

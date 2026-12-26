@@ -307,7 +307,7 @@ over a SQL Server database whose stored procedures post the double-entry journal
   and 25% flagged; a *depreciation schedule* five years ahead; a *review checklist* (interest with no rent, repairs over
   $5,000, missing agent statement months, weeks not entered, travel, private use, shares nobody owns). Rental payouts with
   the property's agent statement code, repairs in the maintenance log, the rent ledger (for properties without a code),
-  tenant bills once paid (netted off the expense) and the interest on linked loans (replacing the interest keyed) fill the
+  tenant bills once paid (netted off the expense) and the interest on linked loans (added to the interest keyed; interest a rental entry already records is counted once) fill the
   schedule. *Properties* shows value, linked loans, equity, yields, rent arrears and reminders; each *property's page*
   keeps details and co-owners, tenancies with the rent ledger, bills to the tenant, the maintenance log (a capital job can
   be added as capital works), inspections with photos, safety checks and renewals (with each state's usual checks),
@@ -786,6 +786,10 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
 - `2026-12-25-05-bank-rule-conditions.sql`: bank rules can be limited to one bank account and can record a rental entry for a
   property; the Unallocated list shows each line's bank account, and a bank feed sync applies rules to its new lines only. Run after `-04`.
 - `2026-12-25-06-money-accounts-and-gaps.sql`: bills every so many months (e.g. every 2 years), and the cash calendar by account with transfers between accounts.
+- `2026-12-26-02-loan-interest-and-status.sql`: loans for the rental books. Several loans may share one interest account
+  (each loan's interest is read from the bank lines in its own account), and a loan can be closed: adds
+  `tblLoans.dtmClosed` and `iRefinancedToLoanID` and `uspSetLoanStatus`. No data changes. Until it is run, closing a loan
+  on Debt > Loans says the migration is needed. Run after `2026-12-26-term-deposit-ledger-account.sql`.
 - `2026-12-26-term-deposit-ledger-account.sql`: adds `tblFixedIncome.iAccountID` and `uspSetFixedIncomeAccount`, so a
   term deposit or bond can name the ledger asset account its money sits in. The Health check then compares the face value
   held with that account. Until it is run, the account picker on Term deposits and bonds is hidden.

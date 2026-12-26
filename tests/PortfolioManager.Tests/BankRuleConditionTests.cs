@@ -90,7 +90,7 @@ public class BankRuleConditionTests
     public void Health_check_flags_loans_and_old_lines_and_failed_feeds()
     {
         var loan = new Loan(1, "Example loan", null, "Investment", 6, 100, null, new DateOnly(2024, 1, 1), null);
-        var issues = BooksHealthCheckService.LoanIssues([loan], [], new Dictionary<int, int> { [1] = 9 }).ToList();
+        var issues = BooksHealthCheckService.LoanIssues([loan], [], new Dictionary<int, int> { [1] = 9 }, new DateOnly(2026, 6, 1)).ToList();
         Assert.Single(issues);
         Assert.True(issues[0].Serious);
 

@@ -67,6 +67,10 @@
     <select id="fy" name="fy" class="form-select form-select-sm d-inline-block w-auto" onchange="this.form.submit()">
         @foreach (var y in Model.Years) { <option value="@y" selected="@(y == Model.Year)">@FinancialYear.Label(y)</option> }
     </select>
+    <div class="form-check form-check-inline ms-3">
+        <input class="form-check-input" type="checkbox" id="showClosed" name="showClosed" value="true" checked="@Model.ShowClosed" onchange="this.form.submit()" />
+        <label class="form-check-label small" for="showClosed">Show closed loans@(Model.Report.Loans.Count(l => Model.Hidden(l.Loan)) is > 0 and var n ? $" ({n} hidden)" : "")</label>
+    </div>
 </form>
 <div class="card shadow-sm mb-3">
     <div class="table-responsive">
@@ -80,14 +84,18 @@
                 {
                     <tr><td colspan="9" class="text-center text-muted p-4">No loans yet.</td></tr>
                 }
-                @foreach (var l in Model.Report.Loans)
+                @foreach (var l in Model.Visible)
                 {
-                    <tr>
-                        <td><span class="fw-bold">@l.Loan.Name</span> <span class="small text-muted">@LoanKinds.Text(l.Loan.Kind)@(l.Loan.Lender is null ? "" : ", " + l.Loan.Lender)</span>
+                    <tr class="@(l.Loan.IsClosed ? "text-muted" : "")">
+                        <td><span class="fw-bold">@l.Loan.Name</span>
+                            @if (l.Loan.Closed is { } closedOn) { <span class="badge text-bg-secondary">Closed @closedOn.ToString("d MMM yyyy")</span> }
+                            @if (Model.CouldClose(l.Loan)) { <a class="badge text-bg-light text-decoration-none" asp-route-edit="@l.Loan.Id" asp-route-fy="@Model.Year">Nothing owed: close it?</a> } <span class="small text-muted">@LoanKinds.Text(l.Loan.Kind)@(l.Loan.Lender is null ? "" : ", " + l.Loan.Lender)</span>
                             @if (l.Loan.AccountId is { } acc && Model.AccountName(acc) is { Length: > 0 } accName)
                             {
                                 <div class="small text-muted">Ledger: @accName@(l.Loan.InterestAccountId is { } ia ? ", interest: " + Model.AccountName(ia) : "")</div>
-                            }</td>
+                            }
+                            @if (l.Loan.RefinancedToId is { } to && Model.Report.Loans.FirstOrDefault(x => x.Loan.Id == to) is { } newLoan) { <div class="small text-muted">Refinanced to @newLoan.Loan.Name</div> }
+                            @if (Model.ClosedWarning(l.Loan) is { } cw) { <div class="small text-danger">This loan @cw</div> }</td>
                         <td class="text-end">@l.Loan.RatePercent.ToString("0.##")%</td>
                         <td class="text-end">@l.OpeningBalance.ToString("C")</td>
                         <td class="text-end">@l.Drawdowns.ToString("C")</td>
@@ -104,7 +112,7 @@
             </tbody>
             @if (Model.Report.Loans.Count > 0)
             {
-                <tfoot><tr class="table-active fw-bold"><td colspan="5">Total</td><td class="text-end">@Model.Report.Interest.ToString("C")</td>
+                <tfoot><tr class="table-active fw-bold"><td colspan="5">Total@(Model.Visible.Count < Model.Report.Loans.Count ? " (including hidden closed loans)" : "")</td><td class="text-end">@Model.Report.Interest.ToString("C")</td>
                     <td class="text-end">@Model.Report.Deductible.ToString("C")</td><td class="text-end">@Model.Report.Owed.ToString("C")</td><td></td></tr></tfoot>
             }
         </table>
@@ -170,6 +178,10 @@
             <div class="col-sm-6"><label class="form-label small mb-0" asp-for="Input.InterestAccountId">Interest account <span class="text-muted">(optional)</span></label>
                 <select class="form-select" asp-for="Input.InterestAccountId"><option value="">None</option>
                     @foreach (var a in Model.Accounts.Where(a => a.Type == "Expense")) { <option value="@a.Id">@a.Display</option> }</select></div>
+            <div class="col-sm-6 col-md-3"><label class="form-label small mb-0" asp-for="Input.Closed">Closed on <span class="text-muted">(blank while open)</span></label><input class="form-control" asp-for="Input.Closed" type="date" asp-format="{0:yyyy-MM-dd}" /></div>
+            <div class="col-sm-6 col-md-3"><label class="form-label small mb-0" asp-for="Input.RefinancedToId">Refinanced to <span class="text-muted">(optional)</span></label>
+                <select class="form-select" asp-for="Input.RefinancedToId"><option value="">None</option>
+                    @foreach (var l in Model.Report.Loans.Where(l => l.Loan.Id != i.Id)) { <option value="@l.Loan.Id">@l.Loan.Name</option> }</select></div>
             <div class="col-12"><label class="form-label small mb-0" asp-for="Input.Comment">Note</label><input class="form-control" asp-for="Input.Comment" maxlength="500" /></div>
         </div>
         <button class="btn btn-primary mt-3">Save</button>

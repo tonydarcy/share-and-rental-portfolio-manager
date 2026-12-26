@@ -41,13 +41,53 @@ public static class LoanEntryKinds
 /// <summary>
 /// A margin or investment loan (tblLoans). DeductiblePercent is the part used for income-producing investments.
 /// AccountId is the liability account its entries post to and its balance is read from; InterestAccountId, when set,
-/// is the expense account its interest is read from.
+/// is the expense account its interest is read from (loans may share one). Closed is the date it was paid out or
+/// refinanced (null while open); RefinancedToId is the loan that replaced it.
 /// </summary>
 public sealed record Loan(int Id, string Name, string? Lender, string Kind, decimal RatePercent, decimal DeductiblePercent, decimal? Limit,
-    DateOnly Opened, string? Comment, int? AccountId = null, int? InterestAccountId = null);
+    DateOnly Opened, string? Comment, int? AccountId = null, int? InterestAccountId = null, DateOnly? Closed = null, int? RefinancedToId = null)
+{
+    public bool IsClosed => Closed is not null;
+    public string Status => IsClosed ? "Closed" : "Open";
 
-/// <summary>An entry on a loan. FromLedger marks one read from the ledger (a journal or bank allocation), not entered on the Loans page.</summary>
-public sealed record LoanEntry(int Id, int LoanId, DateOnly Date, string Kind, decimal Amount, string? Comment, bool FromLedger = false)
+    /// <summary>Closed before the financial year (or day) starting at from, so it is hidden for that year by default.</summary>
+    public bool ClosedBefore(DateOnly from) => Closed is { } c && c < from;
+}
+
+/// <summary>When to suggest closing a loan, and when a closed loan needs a look. Nothing is ever closed automatically.</summary>
+public static class LoanStatusCheck
+{
+    public const int QuietDays = 60;
+
+    public static decimal Balance(Loan loan, IEnumerable<LoanEntry> entries, DateOnly date) =>
+        entries.Where(e => e.LoanId == loan.Id && e.Date <= date).Sum(e => e.Signed);
+
+    public static DateOnly? LastActivity(Loan loan, IEnumerable<LoanEntry> entries) =>
+        entries.Where(e => e.LoanId == loan.Id).Select(e => (DateOnly?)e.Date).Max();
+
+    /// <summary>An open loan with nothing owed and no activity for 60 days: offer to close it.</summary>
+    public static bool SuggestClose(Loan loan, IReadOnlyList<LoanEntry> entries, DateOnly today) =>
+        !loan.IsClosed && LastActivity(loan, entries) is { } last && last <= today.AddDays(-QuietDays) && Balance(loan, entries, today) == 0;
+
+    /// <summary>A closed loan that has an entry after it closed or still shows a balance. Null when all is well.</summary>
+    public static string? ClosedWarning(Loan loan, IReadOnlyList<LoanEntry> entries, DateOnly today)
+    {
+        if (loan.Closed is not { } closed)
+            return null;
+        var later = entries.Where(e => e.LoanId == loan.Id && e.Date > closed).OrderBy(e => e.Date).FirstOrDefault();
+        if (later is not null)
+            return $"is closed (from {closed:d MMM yyyy}) but has a transaction on {later.Date:d MMM yyyy}. Reopen it or check that entry.";
+        var balance = Balance(loan, entries, today);
+        return balance != 0 ? $"is closed but still shows {balance:C} owed. Reopen it or check its entries." : null;
+    }
+}
+
+/// <summary>
+/// An entry on a loan. FromLedger marks one read from the ledger (a journal or bank allocation), not entered on the Loans page.
+/// OnSchedule marks interest that a rental entry already puts on the property's rental schedule (the loan's bank line was
+/// matched to that rental entry), so the schedule doesn't add it a second time.
+/// </summary>
+public sealed record LoanEntry(int Id, int LoanId, DateOnly Date, string Kind, decimal Amount, string? Comment, bool FromLedger = false, bool OnSchedule = false)
 {
     public decimal Signed => LoanEntryKinds.Sign(Kind) * Amount;
 }
@@ -125,9 +165,17 @@ public static class LoanCalc
 
 /// <summary>
 /// One ledger journal's effect on a loan: what it added to the loan's liability account (credits less debits) and what
-/// it charged to the loan's interest account (debits less credits).
+/// it charged to the loan's interest account (debits less credits). OnSchedule: the interest came from a rental entry the
+/// loan's bank line was matched to, so it is already on the rental schedule.
 /// </summary>
-public sealed record LedgerLoanMove(int LoanId, int JournalId, DateOnly Date, string? Description, decimal LoanCredit, decimal Interest);
+public sealed record LedgerLoanMove(int LoanId, int JournalId, DateOnly Date, string? Description, decimal LoanCredit, decimal Interest, bool OnSchedule = false);
+
+/// <summary>
+/// Interest found by following a bank line in a loan's account to what it was coded to: a rental entry's interest
+/// (OnSchedule) or the interest expense lines of the allocation journal. BankJournalId is the bank line's journal,
+/// AllocationJournalId the journal it was coded with.
+/// </summary>
+public sealed record CodedLoanInterest(int LoanId, int BankJournalId, int AllocationJournalId, decimal Interest, bool OnSchedule);
 
 /// <summary>A liability or expense account a loan can be read from, with its balance (liabilities: what's owed).</summary>
 public sealed record LoanLedgerAccount(int Id, int Number, string Name, string Type, decimal Balance)
@@ -151,11 +199,43 @@ public static class LedgerLoanEntries
             void Add(string kind, decimal amount)
             {
                 if (amount != 0)
-                    list.Add(new LoanEntry(-m.JournalId, m.LoanId, m.Date, kind, amount, m.Description, FromLedger: true));
+                    list.Add(new LoanEntry(-m.JournalId, m.LoanId, m.Date, kind, amount, m.Description, FromLedger: true, OnSchedule: m.OnSchedule && LoanEntryKinds.IsInterest(kind)));
             }
             Add(LoanEntryKinds.Interest, onLoan);
             Add(m.LoanCredit > 0 ? LoanEntryKinds.Drawdown : LoanEntryKinds.Repayment, Math.Abs(m.LoanCredit) - onLoan);
             Add(LoanEntryKinds.InterestPaid, m.Interest - onLoan);
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// Combines the journals in the loans' accounts with the interest found by following the loans' bank lines, so each charge
+    /// is counted once: the coded interest joins the bank line's own journal (so "INTEREST CHARGED" reads as interest, not a
+    /// drawdown), and the allocation journal's lines on the interest account aren't counted again. A loan whose interest
+    /// account is shared with another loan only counts that account's lines in journals that also touch its own account,
+    /// so loans can share one interest account (the bank line tells them apart).
+    /// </summary>
+    public static IReadOnlyList<LedgerLoanMove> Combine(IReadOnlyList<LedgerLoanMove> moves, IEnumerable<CodedLoanInterest> coded, ISet<int> sharedInterestLoans)
+    {
+        var codedList = coded.ToList();
+        var bankDates = moves.GroupBy(m => m.JournalId).ToDictionary(g => g.Key, g => g.First());
+        var allocations = codedList.Select(c => (c.LoanId, c.AllocationJournalId)).ToHashSet();
+        var list = new List<LedgerLoanMove>();
+        foreach (var m in moves)
+        {
+            var interest = m.Interest;
+            if (allocations.Contains((m.LoanId, m.JournalId)) || (sharedInterestLoans.Contains(m.LoanId) && m.LoanCredit == 0))
+                interest = 0;
+            if (m.LoanCredit != 0 || interest != 0)
+                list.Add(m with { Interest = interest });
+        }
+        foreach (var c in codedList)
+        {
+            var i = list.FindIndex(m => m.LoanId == c.LoanId && m.JournalId == c.BankJournalId);
+            if (i >= 0)
+                list[i] = list[i] with { Interest = list[i].Interest + c.Interest, OnSchedule = list[i].OnSchedule || c.OnSchedule };
+            else if (bankDates.TryGetValue(c.BankJournalId, out var d))
+                list.Add(new LedgerLoanMove(c.LoanId, c.BankJournalId, d.Date, d.Description, 0, c.Interest, c.OnSchedule));
         }
         return list;
     }
@@ -188,6 +268,8 @@ public sealed class LoanService(IDbConnectionFactory db)
             var (linked, moves) = await LedgerAsync(con, portfolioId);
             loans = loans.Select(l => linked.TryGetValue(l.Id, out var a) ? l with { AccountId = a.AccountId, InterestAccountId = a.InterestAccountId } : l).ToList();
             entries.AddRange(LedgerLoanEntries.From(moves));
+            var status = await StatusAsync(con, portfolioId);
+            loans = loans.Select(l => status.TryGetValue(l.Id, out var st) ? l with { Closed = st.Closed, RefinancedToId = st.RefinancedTo } : l).ToList();
             return (loans, entries.OrderBy(e => e.Date).ThenBy(e => e.FromLedger).ThenBy(e => e.Id).ToList());
         }
         catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 208)
@@ -196,8 +278,43 @@ public sealed class LoanService(IDbConnectionFactory db)
         }
     }
 
+    private sealed record StatusRow(int LoanId, DateTime? ClosedAt, int? RefinancedTo)
+    {
+        public DateOnly? Closed => ClosedAt is { } d ? DateOnly.FromDateTime(d) : null;
+    }
+
+    /// <summary>Closed loans. Nothing until 2026-12-26-02-loan-interest-and-status.sql has been run.</summary>
+    private static async Task<Dictionary<int, StatusRow>> StatusAsync(DbConnection con, int portfolioId)
+    {
+        try
+        {
+            return (await con.QueryAsync<StatusRow>("""
+                SELECT iLoanID AS LoanId, CAST(dtmClosed AS datetime) AS ClosedAt, iRefinancedToLoanID AS RefinancedTo
+                FROM tblLoans WHERE iUserID = @portfolioId AND dtmClosed IS NOT NULL
+                """, new { portfolioId })).ToDictionary(r => r.LoanId);
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 207)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>Closes (closed date) or reopens (null) a loan, with the loan that replaced it. Changes no figures.</summary>
+    public async Task<ProcResult> SetStatusAsync(int portfolioId, int loanId, DateOnly? closed, int? refinancedToId)
+    {
+        await using var con = db.Create();
+        return ProcResult.From(await con.ExecuteScalarAsync<string>("uspSetLoanStatus", new
+        {
+            iUserID = portfolioId,
+            iLoanID = loanId,
+            dtmClosed = closed?.ToDateTime(TimeOnly.MinValue),
+            iRefinancedToLoanID = closed is null ? null : refinancedToId,
+        }, commandType: CommandType.StoredProcedure), "Success");
+    }
+
     private sealed record LinkRow(int LoanId, int? AccountId, int? InterestAccountId);
     private sealed record MoveRow(int LoanId, int JournalId, DateTime Date, string? Description, decimal LoanCredit, decimal Interest);
+    private sealed record CodedRow(int LoanId, int BankJournalId, int AllocationJournalId, decimal Interest, bool OnSchedule);
 
     /// <summary>
     /// Each loan's accounts, and the ledger journals in them other than the loan's own entries (already in tblLoanEntries)
@@ -217,11 +334,30 @@ public sealed class LoanService(IDbConnectionFactory db)
                 JOIN tblJournal J ON J.iJournalID = JL.iJournalID AND J.iUserID = L.iUserID
                 WHERE L.iUserID = @portfolioId AND ISNULL(J.strSourceModule, '') NOT IN ('LoanEntry', 'InterestAccrual')
                 GROUP BY L.iLoanID, J.iJournalID, J.dtmTransactionDate, J.strDescription;
+                -- Bank lines in a loan's account and what they were coded to: a rental entry (its interest is on the schedule
+                -- already) or interest expense lines (the loan's interest account, or any expense account named for interest)
+                SELECT L.iLoanID AS LoanId, B.iJournalID AS BankJournalId, M.iJournalID AS AllocationJournalId,
+                       CAST(ISNULL(P.Interest, X.Interest) AS DECIMAL(19,2)) AS Interest,
+                       CAST(CASE WHEN P.Interest IS NULL THEN 0 ELSE 1 END AS BIT) AS OnSchedule
+                FROM tblLoans L
+                JOIN tblJournalLines LL ON LL.iAccountID = L.iAccountID
+                JOIN tblJournal B ON B.iJournalID = LL.iJournalID AND B.iUserID = L.iUserID AND B.strSourceModule = 'BankImport'
+                JOIN tblJournalLines S ON S.iJournalID = B.iJournalID AND S.iJournalLineID <> LL.iJournalLineID AND S.iMatchedJournalID IS NOT NULL
+                JOIN tblJournal M ON M.iJournalID = S.iMatchedJournalID AND M.iUserID = L.iUserID
+                OUTER APPLY (SELECT SUM(CAST(ISNULL(PO.dblInterestOnLoansExpenseAmount, 0) AS DECIMAL(19,4))) AS Interest FROM tblPayouts PO
+                             WHERE PO.iUserID = L.iUserID AND M.strDescription LIKE 'Matched to payout ' + CAST(PO.iPayoutID AS VARCHAR(12)) + ':%') P
+                OUTER APPLY (SELECT SUM(ISNULL(ML.dblDebit, 0) - ISNULL(ML.dblCredit, 0)) AS Interest
+                             FROM tblJournalLines ML JOIN tblChartOfAccounts A ON A.iAccountID = ML.iAccountID
+                             WHERE ML.iJournalID = M.iJournalID AND A.strAccountType = 'Expense'
+                               AND (ML.iAccountID = L.iInterestAccountID OR A.strAccountName LIKE '%interest%')) X
+                WHERE L.iUserID = @portfolioId AND ISNULL(P.Interest, X.Interest) <> 0;
                 """, new { portfolioId });
             var links = (await grid.ReadAsync<LinkRow>()).ToDictionary(l => l.LoanId);
             var moves = (await grid.ReadAsync<MoveRow>())
                 .Select(m => new LedgerLoanMove(m.LoanId, m.JournalId, DateOnly.FromDateTime(m.Date), m.Description?.Trim(), m.LoanCredit, m.Interest)).ToList();
-            return (links, moves);
+            var coded = (await grid.ReadAsync<CodedRow>()).Select(c => new CodedLoanInterest(c.LoanId, c.BankJournalId, c.AllocationJournalId, c.Interest, c.OnSchedule));
+            var shared = links.Values.Where(l => l.InterestAccountId is { } a && links.Values.Count(o => o.InterestAccountId == a) > 1).Select(l => l.LoanId).ToHashSet();
+            return (links, LedgerLoanEntries.Combine(moves, coded, shared));
         }
         catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number is 207 or 208)
         {

@@ -42,11 +42,11 @@ public class RentalReportTests
     }
 
     [Fact]
-    public void Linked_loans_replace_the_interest_entered()
+    public void Linked_loans_add_to_the_interest_entered()
     {
         var y = Year(new() { ["GrossRent"] = 20_000, ["Interest"] = 9_999 }, linked: new() { ["Interest"] = 1_234 }, loanInterest: 12_000);
-        Assert.Equal(12_000m, y.Interest);
-        Assert.Equal(12_000m, y.Lines().Single(l => l.Name == "Interest on loans").Whole);
+        Assert.Equal(23_233m, y.Interest);
+        Assert.Equal(23_233m, y.Lines().Single(l => l.Name == "Interest on loans").Whole);
     }
 
     [Fact]
