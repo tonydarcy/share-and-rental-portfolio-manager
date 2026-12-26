@@ -8,7 +8,7 @@ using PortfolioManager.Web.Services;
 
 namespace PortfolioManager.Web.Pages.Debt;
 
-/// <summary>Margin and investment loans: each loan's entries, the year's interest and deductible part, and the loan-to-value ratio.</summary>
+/// <summary>Loans: each loan's entries, the year's interest and deductible part, and the loan-to-value ratio.</summary>
 public class LoansModel(CurrentPortfolio current, LoanService loans, HoldingsService holdings) : PageModel
 {
     public sealed class LoanForm

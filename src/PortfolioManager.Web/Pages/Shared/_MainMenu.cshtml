@@ -28,12 +28,12 @@
 }
 <nav class="navbar navbar-expand-xl navbar-dark bg-dark mb-4 pm-topbar" aria-label="Main menu">
     <div class="container-fluid flex-nowrap">
-        <a class="navbar-brand text-truncate" href="@homeUrl">
+        <a class="navbar-brand text-truncate" href="@homeUrl" title="@Site.Name" aria-label="@Site.Name">
             @if (!string.IsNullOrWhiteSpace(Site.LogoUrl))
             {
                 <img src="@Site.LogoUrl" alt="" height="28" class="d-inline-block align-text-top me-1" />
             }
-            @Site.Name
+            <span class="pm-brand-full">@Site.Name</span><span class="pm-brand-short" aria-hidden="true">@string.Concat(Site.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => char.ToUpperInvariant(w[0])))</span>
         </a>
         @if (signedIn && menu is not null)
         {
@@ -64,7 +64,7 @@
             <div class="pm-goto d-none d-xl-block me-3" role="search">
                 <label for="pmGoToTop" class="visually-hidden">Go to a page@(portfolios.Count > 1 ? " or portfolio" : "")</label>
                 <input id="pmGoToTop" type="search" class="form-control form-control-sm pm-goto-input" autocomplete="off"
-                       placeholder="Go to… (press /)" aria-controls="pmGoToTopResults" />
+                       placeholder="Go to… ( / )" aria-controls="pmGoToTopResults" />
                 <div id="pmGoToTopResults" class="list-group pm-goto-results" role="listbox" hidden></div>
             </div>
 

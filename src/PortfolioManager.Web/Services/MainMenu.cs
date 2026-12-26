@@ -106,17 +106,21 @@ public static class MainMenu
                     new("Holdings", "/Holdings"),
                     new("Groups", "/Groups/Index"),
                     new("Term deposits and bonds", "/Debt/FixedIncome"),
-                    new("Margin and investment loans", "/Debt/Loans"),
+                    new("Loans", "/Debt/Loans") { Keywords = "margin investment property mortgage" },
                 ]),
                 new("Transactions", [
                     new("Share trades", "/Trades/Index"),
                     new("Cash transactions", "/Cash/Index"),
-                    new("Payouts", "/Payouts/Index") { Keywords = "dividends distributions" },
-                    new("Foreign currency trades", "/Trades/FxCheck"),
+                    new("Dividends and distributions", "/Payouts/Index") { Keywords = "payouts income" },
+                    new("Check foreign currency trades", "/Trades/FxCheck"),
                 ]),
                 new("Corporate actions", [
                     new("Corporate actions", "/CorporateActions/Index"),
                     new("Announced dividends and splits", "/CorporateActions/Announced"),
+                ]),
+                new("Prices and values", [
+                    new("Manual prices (funds, unlisted, property)", "/Prices/Manual"),
+                    new("Fund look-through", "/Prices/LookThrough"),
                 ]),
                 new("Statements", [
                     new("Fund tax statements (AMMA)", "/Payouts/FundStatements") { AustraliaOnly = true, Keywords = "AMIT" },
@@ -127,10 +131,22 @@ public static class MainMenu
             [
                 new("Record", [
                     new("Trade", "/Trades/Add") { Keywords = "buy sell" },
-                    new("Payout", "/Payouts/Add") { Keywords = "dividend distribution" },
+                    new("Dividend or distribution", "/Payouts/Add") { Keywords = "payout income" },
                     new("DRP", "/Payouts/AddDrp") { Keywords = "dividend reinvestment" },
                     new("Cash transaction", "/Cash/Add"),
-                    new("Rental payout", "/Payouts/AddRental") { Area = MenuArea.Property },
+                ]),
+                new("Business", [
+                    new("Invoice", "/Invoices/Edit"),
+                    new("Bill", "/Bills/Edit"),
+                    new("Expense claim", "/Claims/Index"),
+                ]) { Area = MenuArea.Business },
+                new("Property", [
+                    new("Rental statement (agent)", "/Payouts/AddRental") { Keywords = "rental payout rent" },
+                    new("Loan drawdown, repayment or interest", "/Debt/Loans") { Keywords = "loan mortgage" },
+                ]) { Area = MenuArea.Property },
+                new("Accounts", [
+                    new("Journal entry", "/Accounting/JournalEntry"),
+                    new("Code bank lines", "/Accounting/Unallocated") { Keywords = "allocate coding" },
                 ]),
                 new("Crypto", [
                     new("Crypto swap", "/Trades/CryptoSwap"),
@@ -146,8 +162,8 @@ public static class MainMenu
                     new("Crypto exchange files (CSV)", "/Import/Crypto"),
                     new("Navexa sync (API)", "/Import/NavexaSync"),
                     new("Navexa files (CSV)", "/Import/Navexa"),
-                    new("Bank statement", "/Accounting/BankImport"),
-                    new("Bank feeds (Redbark)", "/Accounting/BankFeeds") { Keywords = "open banking cdr" },
+                    new("Import bank statement", "/Accounting/BankImport"),
+                    new("Bank feeds", "/Accounting/BankFeeds") { Keywords = "open banking cdr redbark" },
                     new("Share prices (CSV)", "/Import/Prices") { AdminOnly = true },
                     new("Dividend details (CSV)", "/Import/DividendDetails") { AdminOnly = true },
                 ]),
@@ -185,7 +201,8 @@ public static class MainMenu
             [
                 new("Properties", [
                     new("Properties", "/Rentals/Index") { Keywords = "rental" },
-                    new("Yearly figures and assets", "/TaxWork/Rental"),
+                    new("Rental figures and assets", "/TaxWork/Rental") { Keywords = "yearly depreciation" },
+                    new("Loans", "/Debt/Loans") { Keywords = "mortgage property loan" },
                 ]),
                 new("Reports", [
                     new("Rental schedule", "/Rentals/Schedule"),
@@ -226,16 +243,15 @@ public static class MainMenu
                     new("Tax-loss selling", "/Reports/TaxLoss"),
                     new("Taxable income", "/Reports/TaxableIncome"),
                 ]),
-                new("Prices", [
+                new("Share prices", [
                     new("Share quote", "/Prices/Quote"),
                     new("Share trends", "/Prices/Trends"),
-                    new("Manual prices (funds, unlisted, property)", "/Prices/Manual"),
-                    new("Fund look-through", "/Prices/LookThrough"),
                 ]),
             ]),
             new("accounting", "Accounting", "bi-journal-text",
             [
                 new("Ledger", [
+                    new("Health check", "/Accounting/HealthCheck") { Keywords = "problems gaps check books differences" },
                     new("Chart of accounts", "/Accounting/Accounts"),
                     new("Journals", "/Accounting/Journals"),
                     new("New journal entry", "/Accounting/JournalEntry"),
@@ -249,7 +265,6 @@ public static class MainMenu
                     new("Unallocated transactions", "/Accounting/Unallocated") { Keywords = "code coding" },
                     new("Allocation rules", "/Accounting/Rules"),
                     new("Bank reconciliation", "/Accounting/Reconcile"),
-                    new("Health check", "/Accounting/HealthCheck") { Keywords = "problems gaps check books" },
                 ]),
                 new("Reports", [
                     new("Trial balance", "/Accounting/TrialBalance"),
@@ -265,10 +280,12 @@ public static class MainMenu
                     new("Budgets", "/Accounting/Budgets"),
                 ]),
                 new("Year end", [
-                    new("Foreign currency accounts", "/Accounting/Currency"),
                     new("Foreign exchange revaluation", "/Accounting/FxRevaluation"),
                     new("Market value revaluation", "/Accounting/Revaluation"),
                     new("Lock periods", "/Accounting/Lock"),
+                ]),
+                new("Settings and export", [
+                    new("Foreign currency accounts", "/Accounting/Currency"),
                     new("Audit trail", "/Accounting/AuditTrail"),
                     new("Export to Xero, MYOB or HandiLedger", "/Accounting/Export") { Keywords = "export xero myob handiledger" },
                 ]),
@@ -283,8 +300,7 @@ public static class MainMenu
                     new("Tax planning", "/TaxWork/Planning"),
                     new("Workpapers and year-end checklist", "/TaxWork/Workpapers"),
                     new("Shares as trading stock", "/TaxWork/TradingStock"),
-                    new("Rental properties", "/TaxWork/Rental") { Area = MenuArea.Property },
-                    new("ESS annual report (employers)", "/TaxWork/EssReport"),
+                    new("Rental figures and assets", "/TaxWork/Rental") { Area = MenuArea.Property },
                 ]) { AustraliaOnly = true },
                 new("Companies, trusts and SMSFs", [
                     new("Trust distribution", "/TaxWork/Distribution"),
@@ -293,6 +309,7 @@ public static class MainMenu
                     new("SMSF audit pack", "/TaxWork/SmsfAudit"),
                     new("Company tax and franking", "/TaxWork/CompanyTax"),
                     new("Division 7A calculator", "/TaxWork/Div7a"),
+                    new("ESS annual report (employers)", "/TaxWork/EssReport"),
                 ]) { Area = MenuArea.EntityTax, AustraliaOnly = true },
                 new(c.SalesTaxName, [
                     new($"{c.SalesTaxName} report", "/SalesTax/Index") { Keywords = "BAS VAT GST sales tax" },
