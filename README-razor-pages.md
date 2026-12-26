@@ -786,6 +786,9 @@ below, up to and including 2026-10-16; it only needs scripts dated after that, r
 - `2026-12-25-05-bank-rule-conditions.sql`: bank rules can be limited to one bank account and can record a rental entry for a
   property; the Unallocated list shows each line's bank account, and a bank feed sync applies rules to its new lines only. Run after `-04`.
 - `2026-12-25-06-money-accounts-and-gaps.sql`: bills every so many months (e.g. every 2 years), and the cash calendar by account with transfers between accounts.
+- `2026-12-26-term-deposit-ledger-account.sql`: adds `tblFixedIncome.iAccountID` and `uspSetFixedIncomeAccount`, so a
+  term deposit or bond can name the ledger asset account its money sits in. The Health check then compares the face value
+  held with that account. Until it is run, the account picker on Term deposits and bonds is hidden.
 - `2026-12-25-11-portfolio-api-keys.sql`: API keys limited to one portfolio. Adds `tblApiKeys.iPortfolioID`;
   `uspAddApiKey` takes `@iPortfolioId`, and `uspGetApiKeys` and `uspFindApiKey` return it. Existing keys still reach
   every portfolio their login can open.

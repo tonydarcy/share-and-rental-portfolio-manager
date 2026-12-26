@@ -85,6 +85,7 @@ public sealed partial class AgentTools
                 .Date("maturity", "Maturity date")
                 .String("frequency", "How often interest is paid (default AtMaturity)", choices: [.. InterestFrequency.All])
                 .String("stockCode", "ASX code, for a listed bond or hybrid")
+                .Int("ledgerAccountId", "Asset account its money sits in, from list_ledger_accounts (0 to clear); get_books_health_check compares the two")
                 .String("comment", "Note to keep with it").Build(),
             SaveTermDeposit),
 
@@ -278,7 +279,7 @@ public sealed partial class AgentTools
                 var y = FixedIncomeCalc.Year(h, from, to);
                 return new
                 {
-                    h.Id, h.Kind, h.Name, h.StockCode, h.FaceValue, h.RatePercent, h.Start, h.Maturity, h.Frequency, h.Comment,
+                    h.Id, h.Kind, h.Name, h.StockCode, LedgerAccountId = h.AccountId, h.FaceValue, h.RatePercent, h.Start, h.Maturity, h.Frequency, h.Comment,
                     HeldAtYearEnd = h.HeldOn(to), y.Earned, y.AccruedAtEnd, y.NextPayment,
                 };
             }).ToList(),
@@ -308,9 +309,19 @@ public sealed partial class AgentTools
         var h = new FixedIncomeHolding(id, kind, name, stored?.ExchangeCode, c.String("stockCode")?.Trim().ToUpperInvariant() ?? stored?.StockCode,
             face.Value, c.Decimal("ratePercent") ?? stored?.RatePercent ?? 0, start.Value, maturity, frequency, c.String("comment") ?? stored?.Comment);
         var saved = await service.SaveAsync(c.PortfolioId, h);
-        return saved.Ok
-            ? new { Message = stored is null ? $"Added {name}." : $"Updated {name}.", Id = id != 0 ? id : saved.Id }
-            : throw new AgentToolException(400, saved.Error!);
+        if (!saved.Ok)
+            throw new AgentToolException(400, saved.Error!);
+        var savedId = id != 0 ? id : saved.Id ?? 0;
+        var account = IdOrClear(c, "ledgerAccountId", stored?.AccountId);
+        if (savedId > 0 && account != stored?.AccountId)
+        {
+            if (!FixedIncomeService.HasAccountColumn)
+                throw new AgentToolException(409, "Saved, but the ledger account can't be set until the site's 2026-12-26 database update has been run.");
+            var linked = await service.SetAccountAsync(c.PortfolioId, savedId, account);
+            if (!linked.Ok)
+                throw new AgentToolException(400, $"Saved, but the ledger account wasn't set: {linked.Error}");
+        }
+        return new { Message = stored is null ? $"Added {name}." : $"Updated {name}.", Id = savedId, LedgerAccountId = account };
     }
 
     private static async Task<RentalProperty> PropertyAsync(AgentCall c, int propertyId) =>
