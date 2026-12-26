@@ -1,4 +1,9 @@
 using PortfolioManager.Core.Accounting;
+using PortfolioManager.Core.Assets;
+using PortfolioManager.Core.Bills;
+using PortfolioManager.Core.Inventory;
+using PortfolioManager.Core.Invoicing;
+using PortfolioManager.Core.Regions;
 using PortfolioManager.Core.Debt;
 using PortfolioManager.Core.Rentals;
 using PortfolioManager.Core.Tax;
@@ -196,6 +201,39 @@ public sealed partial class AgentTools
             "Deletes a depreciating asset or capital works item from a property.",
             true, new ToolSchema().Portfolio().Int("assetId", "From get_rental_figures", required: true).Build(),
             async c => Done(await c.Service<RentalService>().DeleteAssetAsync(c.PortfolioId, c.RequiredInt("assetId")), "Deleted the asset.")),
+
+        // Business registers
+        new("list_fixed_assets", "List fixed assets",
+            "The fixed asset register (Business > Fixed assets): cost, method, depreciation posted so far, book value, the ledger accounts each "
+            + "posts to, and disposals. Rental property assets are separate: see get_rental_figures.",
+            false, new ToolSchema().Portfolio().Build(),
+            async c => (await c.Service<FixedAssetService>().GetAsync(c.PortfolioId)).Select(a => new
+            {
+                AssetId = a.Id, a.Number, a.Name, a.Description, a.Purchased, a.Start, a.Cost, a.Method, a.LifeYears, a.Accumulated, a.BookValue,
+                a.AssetAccountId, a.AccumAccountId, a.ExpenseAccountId, a.Disposed, a.Proceeds, a.GainOnSale, DepreciatedTo = a.LastRun,
+            }).ToList()),
+
+        new("post_depreciation", "Post depreciation on fixed assets",
+            "Posts depreciation on every fixed asset up to a date (usually a month or year end), as on Business > Post depreciation. Each run "
+            + "is one journal; a run to a date already covered posts nothing more.",
+            true, new ToolSchema().Portfolio().Date("to", "Depreciate up to this date", required: true).Build(),
+            async c => Done(await c.Service<FixedAssetService>().PostRunAsync(c.PortfolioId,
+                c.Date("to") ?? throw new AgentToolException(400, "to is required."), RegionSettings.Current.YearStart), "Depreciation posted.")),
+
+        new("list_inventory_items", "List stock items",
+            "Inventory items (Business > Inventory) with quantity on hand, total and average cost, prices and the accounts each uses.",
+            false, new ToolSchema().Portfolio().Build(),
+            async c => await c.Service<InventoryService>().GetItemsAsync(c.PortfolioId)),
+
+        new("void_invoice", "Void an invoice",
+            "Voids an approved invoice and removes its journal, or deletes a draft. An invoice with payments applied must have them removed first.",
+            true, new ToolSchema().Portfolio().Int("invoiceId", "From list_invoices", required: true).Build(),
+            async c => Done(await c.Service<InvoiceService>().VoidInvoiceAsync(c.PortfolioId, c.RequiredInt("invoiceId")), "Invoice voided (or draft deleted).")),
+
+        new("void_bill", "Void a supplier bill",
+            "Voids an approved supplier bill and removes its journal, or deletes a draft. A bill with payments applied must have them removed first.",
+            true, new ToolSchema().Portfolio().Int("billId", "From list_bills", required: true).Build(),
+            async c => Done(await c.Service<BillService>().VoidBillAsync(c.PortfolioId, c.RequiredInt("billId")), "Bill voided (or draft deleted).")),
     ];
 
     private static object Done(Core.Data.ProcResult r, string message) =>
