@@ -47,6 +47,9 @@ a test file. `src/PortfolioManager.Core/Trades/TradeService.cs` is a short examp
   `IF NOT EXISTS`) and has no `USE` line (others name their database differently), plus a line in the README's
   "Database migration" section. T-SQL keywords used as column aliases need brackets (`AS [Close]`).
 - Every page is scoped to the picked portfolio via `CurrentPortfolio`; never trust a portfolio id from the form or query string.
+- **A new feature goes in `README.md`** (the user-facing list in "What it does") in the same PR, written for someone
+  finding the project on GitHub. Bug fixes, tweaks and other small changes don't. When a feature ships, also take it
+  out of `ROADMAP.md`.
 - No secrets in the repo. Connection strings live in user-secrets (dev) or `appsettings.Production.json` on the server only.
 - Each portfolio has a country, financial year start, currency and format (`RegionSettings`, Portfolio settings page),
   defaulting to Australia (1 Jul to 30 Jun, AUD, en-AU). `RegionSettings.Current` and the request culture are set per
